@@ -26,7 +26,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-import { APP_NAME_MR, DEPT_OWNER_MR, APP_VERSION, DATA_DISCLAIMER_MR } from "@/lib/en/masters";
+import { APP_NAME_MR, DEPT_OWNER_MR, APP_VERSION } from "@/lib/en/constants";
 import { NAV_GROUPS } from "./nav";
 import { fmtNum, relTime } from "@/lib/en/format";
 import { useTranslation } from "@/i18n/i18n";
@@ -339,9 +339,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             <LanguageSelector />
             <Badge
               variant="outline"
-              className="hidden rounded-full border-saffron/40 bg-saffron/10 text-[10px] font-medium text-saffron sm:inline-flex"
+              className="hidden rounded-full border-emerald-500/40 bg-emerald-500/10 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 sm:inline-flex"
             >
-              {t("shell.demoData")}
+              PostgreSQL Live
             </Badge>
             <ThemeToggle />
             <NotificationBell />
@@ -357,7 +357,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               e-Nirikshan • Developed by DESHM AI • Rural Development Dept, Government of Maharashtra
             </p>
             <p className="text-[10px] text-muted-foreground">
-              {language === "en" ? "Displayed data is for demonstration and is not official statistics." : DATA_DISCLAIMER_MR} · {user ? `${language === "en" ? "Session" : "सत्र"}: ${user.employeeId}` : ""}
+              {language === "en" ? "Rural Development & Panchayat Raj Department" : DEPT_OWNER_MR} · {user ? `${language === "en" ? "Session" : "सत्र"}: ${user.employeeId}` : ""}
             </p>
           </div>
         </footer>

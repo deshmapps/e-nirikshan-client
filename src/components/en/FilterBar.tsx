@@ -44,34 +44,43 @@ export function FilterBar({
           className="h-8 pl-8 text-xs"
         />
       </div>
-      {filters.map((f) => (
-        <Select key={f.key} value={values[f.key] ?? "all"} onValueChange={(v) => onChange(f.key, v)}>
-          <SelectTrigger className="h-8 w-auto min-w-36 text-xs">
-            <SelectValue
-              placeholder={translateUi(f.label)}
-              data-no-translate={
-                f.translateOptions === false && values[f.key] && values[f.key] !== "all"
-                  ? true
-                  : undefined
-              }
-            />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all" className="text-xs">
-              {translateUi(f.label)}: {language === "en" ? "All" : "सर्व"}
-            </SelectItem>
-            {f.options.map((o) => (
-              <SelectItem key={o.value} value={o.value} className="text-xs">
-                {f.translateOptions === false ? (
-                  <span data-no-translate>{o.label}</span>
-                ) : (
-                  translateUi(o.label)
-                )}
+      {filters.map((f) => {
+        const dedupedOptions = Array.from(
+          new Map(
+            (f.options || [])
+              .filter((o) => o.value !== "all")
+              .map((o) => [o.value, o]),
+          ).values(),
+        );
+        return (
+          <Select key={f.key} value={values[f.key] ?? "all"} onValueChange={(v) => onChange(f.key, v)}>
+            <SelectTrigger className="h-8 w-auto min-w-36 text-xs">
+              <SelectValue
+                placeholder={translateUi(f.label)}
+                data-no-translate={
+                  f.translateOptions === false && values[f.key] && values[f.key] !== "all"
+                    ? true
+                    : undefined
+                }
+              />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all" className="text-xs">
+                <span>{translateUi(f.label)}: {language === "en" ? "All" : "सर्व"}</span>
               </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ))}
+              {dedupedOptions.map((o) => (
+                <SelectItem key={o.value} value={o.value} className="text-xs">
+                  {f.translateOptions === false ? (
+                    <span data-no-translate>{o.label}</span>
+                  ) : (
+                    translateUi(o.label)
+                  )}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        );
+      })}
       {extra}
       {(active > 0 || search) && (
         <Button variant="ghost" size="sm" className="h-8 gap-1 text-xs" onClick={onReset}>

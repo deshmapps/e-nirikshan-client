@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "@/i18n/i18n";
 
 import { Send, Sparkles } from "lucide-react";
@@ -13,10 +13,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AiBanner, ConfidenceChip, PageHeader, SectionCard } from "@/components/en/primitives";
 import { AttachmentUploader } from "@/components/en/AttachmentUploader";
-import { suggestClassification } from "@/lib/en/ai";
-import { PRIORITIES } from "@/lib/en/masters";
-import { masters, registerComplaint } from "@/lib/en/services";
-import { auditCtx } from "@/lib/en/auth";
+import { suggestClassificationFromDb } from "@/lib/en/ai";
+import { PRIORITIES } from "@/lib/en/constants";
 import { apiClient } from "@/lib/axios";
 
 
@@ -26,24 +24,51 @@ const CHANNELS = ["लेखी अर्ज", "दूरध्वनी", "ई-
 export default function NewComplaint() {
   const router = useRouter();
   const { translateUi } = useTranslation();
-  const m = masters();
-  const [ai, setAi] = useState<ReturnType<typeof suggestClassification> | null>(null);
+  const [m, setM] = useState<{ categories: any[]; departments: any[]; districts: any[]; constituencies: any[] }>({
+    categories: [],
+    departments: [],
+    districts: [],
+    constituencies: [],
+  });
+  const [ai, setAi] = useState<Awaited<ReturnType<typeof suggestClassificationFromDb>> | null>(null);
   const [f, setF] = useState({
     applicantName: "",
     applicantMobile: "",
     applicantAddress: "",
     subject: "",
     detail: "",
-    categoryId: m.categories.filter((c) => c.type === "complaint")[0]?.id ?? "",
+    categoryId: "",
     priority: "सामान्य",
-    departmentId: m.departments[0]?.id ?? "",
-    districtId: m.districts[0]?.id ?? "",
+    departmentId: "",
+    districtId: "",
     constituencyId: "",
     channel: CHANNELS[0]!,
     slaDays: "15",
   });
   const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
-  const constituencies = m.constituencies.filter((c) => c.districtId === f.districtId);
+
+  useEffect(() => {
+    apiClient.get("/masters").then((res) => {
+      if (res.data?.success && res.data.data) {
+        const md = res.data.data;
+        setM({
+          categories: md.categories || [],
+          departments: md.departments || [],
+          districts: md.districts || [],
+          constituencies: md.constituencies || [],
+        });
+        setF((prev) => ({
+          ...prev,
+          categoryId: prev.categoryId || md.categories?.find((c: any) => c.type === "complaint")?.id || "",
+          departmentId: prev.departmentId || md.departments?.[0]?.id || "",
+          districtId: prev.districtId || md.districts?.[0]?.id || "",
+          constituencyId: prev.constituencyId || md.constituencies?.[0]?.id || "",
+        }));
+      }
+    }).catch(() => {});
+  }, []);
+
+  const constituencies = m.constituencies;
 
   function submit() {
     if (!f.applicantName.trim() || !f.subject.trim() || !/^\d{10}$/.test(f.applicantMobile)) {
@@ -144,7 +169,7 @@ export default function NewComplaint() {
                       .filter((c) => c.type === "complaint")
                       .map((c) => (
                         <SelectItem key={c.id} value={c.id}>
-                          <span data-no-translate>{c.nameMr}</span>
+                          <span data-no-translate>{c.name}</span>
                         </SelectItem>
                       ))}
                   </SelectContent>
@@ -225,12 +250,13 @@ export default function NewComplaint() {
               size="sm"
               variant="outline"
               className="h-7 gap-1 text-xs"
-              onClick={() => {
+              onClick={async () => {
                 if (f.subject.trim().length < 8) {
                   toast.error(translateUi("विषय किमान ८ अक्षरांचा असावा."));
                   return;
                 }
-                setAi(suggestClassification(`${f.subject} ${f.detail}`, f.subject));
+                const res = await suggestClassificationFromDb(`${f.subject} ${f.detail}`, f.subject, m);
+                setAi(res);
               }}
             >
               <Sparkles className="size-3" /> {translateUi("विश्लेषण")}

@@ -180,15 +180,13 @@ export interface Letter {
   // Master Data Design Spec v1.0 Fields
   computer_number?: string;
   reference_number?: string;
-  sender_details?: string;
   sender_name?: string;
   sender_mobile?: string;
+  sender_email?: string;
   sender_address?: string;
-  sent_to?: string;
   sent_to_name?: string;
   sent_to_department?: string;
   current_file_number?: string;
-  currently_with?: string;
   currently_with_name?: string;
   currently_with_department?: string;
   action_taken_by_department?: string;
@@ -218,15 +216,17 @@ export interface LetterJourneyResponse {
     computer_number: string;
     subject: string;
     current_file_number?: string;
-    currently_with?: string;
+    currently_with_name?: string;
+    currently_with_department?: string;
     status: "Active" | "Closed" | string;
     status_color: "Yellow" | "Green";
     action_taken_by_department?: string;
     aging_days: number;
     last_updated_timestamp?: string;
     last_upload_date?: string;
-    sender_details?: string;
-    sent_to?: string;
+    sender_name?: string;
+    sent_to_name?: string;
+    sent_to_department?: string;
   };
   journey: LetterJourneyStep[];
   totalSteps: number;
@@ -672,7 +672,7 @@ export interface MasterCategory {
   id: ID;
   type: "letter" | "complaint" | "event" | "press";
   code: string;
-  nameMr: string;
+  name: string;
   nameEn?: string;
   active: boolean;
   effectiveFrom: ISODate;

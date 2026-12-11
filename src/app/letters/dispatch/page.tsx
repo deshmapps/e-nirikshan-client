@@ -72,7 +72,7 @@ function DraftDialog({
 }: {
   row: LetterRow | null;
   onClose: () => void;
-  onDispatched: (payload: { mode: string; trackingNo: string; recipient: string; address?: string | null }) => void;
+  onDispatched: (payload: { mode: string; trackingNo: string; recipient: string; address?: string | null; body: string }) => void;
 }) {
   const { language, t } = useTranslation();
   const isEn = language === "en";
@@ -422,6 +422,7 @@ function DraftDialog({
                   trackingNo: finalTracking,
                   recipient: recipient.trim() || (row?.sentTo || row?.senderDetails || (isEn ? "Recipient" : "प्राप्तकर्ता")),
                   address: address.trim() || null,
+                  body,
                 });
                 const modeLabel = getChannelLabel(selectedMode, isEn);
                 toast.success(
@@ -455,6 +456,7 @@ export default function DispatchDesk() {
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   const [mode, setMode] = useState<string>("ALL");
+  const [letterScope, setLetterScope] = useState<string>("ALL");
   const [rows, setRows] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -469,18 +471,27 @@ export default function DispatchDesk() {
 
   useEffect(() => {
     setLoading(true);
-    apiClient.get("/correspondence/letters", { params: { type: "OUTWARD", search, page, pageSize: 10 } })
+    const params: Record<string, any> = { search, page, pageSize: 15 };
+    if (letterScope === "OUTWARD") params.type = "OUTWARD";
+    else if (letterScope === "INWARD_ACTIVE") {
+      params.type = "INWARD";
+      params.status = "active";
+    }
+    apiClient.get("/correspondence/letters", { params })
       .then((res) => {
         if (res.data?.success) {
           const rawRows = res.data.data.rows || res.data.data;
           const mappedRows = rawRows.map((l: any) => {
             const compNo = l.computer_number || l.reference_number || "—";
-            const senderText = l.sender_details || l.sender_name || "—";
-            const sentTo = l.sent_to || l.sent_to_name || "—";
-            const currentlyWith = l.currently_with || l.currently_with_name || "—";
+            const latestDisp = l.Dispatches?.[0] || l.Dispatch || null;
+            const senderName = l.sender_name || "—";
+            const senderAddress = l.sender_address || latestDisp?.recipient_address || null;
+            const senderText = senderAddress ? `${senderName} (${senderAddress})` : senderName;
+            const sentTo = [l.sent_to_name, l.sent_to_department].filter(Boolean).join(" - ") || "—";
+            const currentlyWith = [l.currently_with_name, l.currently_with_department].filter(Boolean).join(" - ") || "—";
             const currentFileNo = l.current_file_number || "—";
             const actionTaken = l.action_taken_by_department || "—";
-            const categoryName = l.category || (l.Category ? (l.Category.nameMr || l.Category.name) : "—");
+            const categoryName = l.subcategory || l.primary_category || (l.Category ? l.Category.name : "—");
 
             const senderMobile = l.sender_mobile && l.sender_mobile !== "—" && l.sender_mobile !== "Not Available"
               ? l.sender_mobile
@@ -488,7 +499,6 @@ export default function DispatchDesk() {
             const senderEmail = l.sender_email && l.sender_email !== "—" && l.sender_email !== "Not Available"
               ? l.sender_email
               : null;
-            const senderName = l.sender_name || (l.sender_details ? l.sender_details.split('\n')[0] : senderText);
 
             return {
               id: l.id,
@@ -501,16 +511,18 @@ export default function DispatchDesk() {
               senderDetails: senderText,
               senderMobile,
               senderEmail,
-              senderAddress: l.sender_address || (l.Dispatch ? l.Dispatch.recipient_address : null),
+              senderAddress: l.sender_address || latestDisp?.recipient_address || null,
               sentTo,
               currentlyWith,
               actionTaken,
               category: categoryName,
-              status: l.status === 'PENDING' ? 'प्रलंबित' : l.status === 'DISPATCHED' || l.status === 'RESOLVED' ? 'निकाली' : l.status === 'IN_PROGRESS' ? 'प्रक्रियेत' : (l.status || 'नोंदणीकृत'),
-              dispatchMode: l.Dispatch ? l.Dispatch.dispatch_mode : (l.dispatch_mode || null),
-              trackingRef: l.Dispatch ? l.Dispatch.tracking_number : (l.tracking_number || null),
-              dispatchNumber: l.Dispatch ? l.Dispatch.dispatch_number : null,
-              dispatchedAt: l.Dispatch ? l.Dispatch.dispatch_date || l.Dispatch.createdAt : (l.status === 'RESOLVED' || l.status === 'DISPATCHED' ? l.updatedAt : null),
+              status: l.status === 'PENDING' ? 'प्रलंबित' : l.status === 'DISPATCHED' || l.status === 'RESOLVED' || l.status === 'Closed' ? 'निकाली' : l.status === 'IN_PROGRESS' ? 'प्रक्रियेत' : (l.status || 'नोंदणीकृत'),
+              dispatchId: latestDisp?.id || null,
+              dispatchMode: latestDisp?.dispatch_mode || l.dispatch_mode || null,
+              trackingRef: latestDisp?.tracking_number || l.tracking_number || null,
+              dispatchNumber: latestDisp?.dispatch_number || null,
+              deliveryStatus: latestDisp?.delivery_status || null,
+              dispatchedAt: latestDisp ? (latestDisp.dispatch_date || latestDisp.createdAt) : (l.status === 'RESOLVED' || l.status === 'DISPATCHED' ? l.updatedAt : null),
               dueAt: l.due_date || new Date().toISOString(),
               receivedAt: l.received_date || l.createdAt,
             };
@@ -521,7 +533,7 @@ export default function DispatchDesk() {
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  }, [search, filters, page, tick]);
+  }, [search, filters, page, tick, letterScope]);
 
   const columns: Column<any>[] = [
     {
@@ -612,9 +624,36 @@ export default function DispatchDesk() {
       header: t("dispatch.colTracking"),
       render: (r) =>
         r.trackingRef && r.trackingRef !== "—" ? (
-          <Badge variant="outline" className="font-mono text-[11px] font-semibold text-primary border-primary/20 bg-primary/5">
-            {r.trackingRef}
-          </Badge>
+          <div className="space-y-1">
+            <Badge variant="outline" className="font-mono text-[11px] font-semibold text-primary border-primary/20 bg-primary/5">
+              {r.trackingRef}
+            </Badge>
+            {r.dispatchId && (
+              <Select
+                value={r.deliveryStatus || "DISPATCHED"}
+                onValueChange={(val) => {
+                  apiClient
+                    .put(`/correspondence/dispatches/${r.dispatchId}`, { delivery_status: val })
+                    .then(() => {
+                      toast.success(isEn ? `Delivery status: ${val}` : `रवानगी स्थिती अद्ययावत: ${val}`);
+                      setTick((v) => v + 1);
+                    })
+                    .catch(() => toast.error("Update failed"));
+                }}
+              >
+                <SelectTrigger className="h-6 w-28 text-[10px] px-1.5">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="PREPARED">PREPARED</SelectItem>
+                  <SelectItem value="DISPATCHED">DISPATCHED</SelectItem>
+                  <SelectItem value="IN_TRANSIT">IN_TRANSIT</SelectItem>
+                  <SelectItem value="DELIVERED">DELIVERED</SelectItem>
+                  <SelectItem value="RETURNED">RETURNED</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          </div>
         ) : (
           <span className="text-xs text-muted-foreground">—</span>
         ),
@@ -681,21 +720,33 @@ export default function DispatchDesk() {
             setMode("ALL");
           }}
           extra={
-            <Select value={mode} onValueChange={setMode}>
-              <SelectTrigger className="h-8 w-44 text-xs">
-                <SelectValue placeholder={t("dispatch.allModes")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL" className="text-xs">
-                  <span>{t("dispatch.allModes")}</span>
-                </SelectItem>
-                {CHANNELS.map((c) => (
-                  <SelectItem key={c.key} value={c.key} className="text-xs">
-                    <span>{isEn ? c.enKey : c.key}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={letterScope} onValueChange={(v) => { setLetterScope(v); setPage(1); }}>
+                <SelectTrigger className="h-8 w-44 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL" className="text-xs">{isEn ? "All Letters (Inward + Outward)" : "सर्व पत्रे (आवक + जावक)"}</SelectItem>
+                  <SelectItem value="INWARD_ACTIVE" className="text-xs">{isEn ? "Inward Active (Need Reply)" : "आवक सक्रिय (उत्तर प्रलंबित)"}</SelectItem>
+                  <SelectItem value="OUTWARD" className="text-xs">{isEn ? "Outward Only" : "फक्त जावक"}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={mode} onValueChange={setMode}>
+                <SelectTrigger className="h-8 w-40 text-xs">
+                  <SelectValue placeholder={t("dispatch.allModes")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL" className="text-xs">
+                    <span>{t("dispatch.allModes")}</span>
                   </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                  {CHANNELS.map((c) => (
+                    <SelectItem key={c.key} value={c.key} className="text-xs">
+                      <span>{isEn ? c.enKey : c.key}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           }
         />
         <DataTable
@@ -713,7 +764,7 @@ export default function DispatchDesk() {
       <DraftDialog
         row={draft}
         onClose={() => setDraft(null)}
-        onDispatched={({ mode: selectedMode, trackingNo, recipient, address }) => {
+        onDispatched={({ mode: selectedMode, trackingNo, recipient, address, body }) => {
           if (draft) {
             const dispNum = draft.dispatchNumber || `DISP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
             const finalAddr = address || (selectedMode === "ईमेल" ? draft.senderEmail : selectedMode === "एसएमएस" ? draft.senderMobile : draft.senderAddress) || null;
@@ -722,7 +773,8 @@ export default function DispatchDesk() {
               recipient_name: recipient,
               recipient_address: finalAddr,
               dispatch_mode: selectedMode,
-              tracking_number: trackingNo
+              tracking_number: trackingNo,
+              message_body: body,
             }).then(() => {
               setTick((t) => t + 1);
             });

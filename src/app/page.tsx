@@ -13,8 +13,7 @@ import {
   APP_NAME_EN,
   DEPT_OWNER_MR,
   APP_VERSION,
-  DATA_DISCLAIMER_MR,
-} from "@/lib/en/masters";
+} from "@/lib/en/constants";
 
 import { LanguageSelector } from "@/components/en/LanguageSelector";
 import { apiClient } from "@/lib/axios";
@@ -224,7 +223,7 @@ export default function SignInPage() {
                 </form>
               )}
 
-              <p className="mt-5 text-[10px] leading-relaxed text-muted-foreground">{DATA_DISCLAIMER_MR}</p>
+              <p className="mt-5 text-[10px] leading-relaxed text-muted-foreground">{DEPT_OWNER_MR}</p>
             </div>
           </section>
         </div>

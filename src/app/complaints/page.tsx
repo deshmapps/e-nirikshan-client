@@ -9,17 +9,15 @@ import { DataTable, type Column } from "@/components/en/DataTable";
 import { FilterBar } from "@/components/en/FilterBar";
 import { KpiCard, PageHeader, SlaPill, StatusBadge } from "@/components/en/primitives";
 import { downloadCsv, fmtDate, fmtNum, slaState, toCsv } from "@/lib/en/format";
-import { COMPLAINT_STATUSES, PRIORITIES } from "@/lib/en/masters";
-import { complaintKpis, listComplaints, logExport, masters, type ComplaintRow } from "@/lib/en/services";
+import { COMPLAINT_STATUSES, PRIORITIES } from "@/lib/en/constants";
+import { logExport, type ComplaintRow } from "@/lib/en/services";
 import { auditCtx } from "@/lib/en/auth";
 import { apiClient } from "@/lib/axios";
-import { useDbVersion } from "@/lib/en/use-db";
 
 export default function ComplaintsList() {
-  useDbVersion();
   const router = useRouter();
-  const m = masters();
-  const kpi = complaintKpis();
+  const [districts, setDistricts] = useState<any[]>([]);
+  const [kpi, setKpi] = useState({ total: 0, pending: 0, resolved: 0, reopened: 0, overdue: 0 });
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
@@ -31,35 +29,50 @@ export default function ComplaintsList() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    apiClient.get("/masters").then((res) => {
+      if (res.data?.success) setDistricts(res.data.data?.districts || []);
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     setLoading(true);
-    // const active = Object.fromEntries(Object.entries(filters).filter(([, v]) => v && v !== "all"));
     apiClient.get("/complaints").then((res) => {
       if (res.data?.success) {
-        let mapped = res.data.data.map((c: any) => ({
+        const allRaw = res.data.data || [];
+        const mapped = allRaw.map((c: any) => ({
           id: c.id,
           reference: c.reference_number || "—",
           subject: c.subject || "—",
           applicantName: c.applicant_name || "—",
-          applicantMobile: c.applicant_mobile || "—",
+          applicantMobile: c.contact_number || c.applicant_mobile || "—",
           categoryNameMr: c.category || "—",
-          districtNameMr: c.district || "—",
+          districtNameMr: c.Constituency?.region || c.district || "—",
           ownerNameMr: c.Assignee ? c.Assignee.name : "—",
           channel: c.channel || "—",
           priority: c.priority === 'IMMEDIATE' ? 'अत्यंत तातडीचे' : c.priority === 'URGENT' ? 'तातडीचे' : 'सामान्य',
-          status: c.status === 'PENDING' ? 'प्रलंबित' : c.status === 'RESOLVED' ? 'निवारण' : c.status === 'IN_PROGRESS' ? 'प्रक्रियेत' : 'नोंदणीकृत',
+          status: c.status === 'RESOLVED' ? 'निवारण' : c.status === 'IN_PROGRESS' ? 'प्रक्रियेत' : c.status === 'REJECTED' ? 'बंद' : 'नोंदणीकृत',
           dueAt: c.due_date || new Date().toISOString(),
           receivedAt: c.received_date || c.createdAt,
         }));
 
+        setKpi({
+          total: mapped.length,
+          pending: mapped.filter((r: any) => ["नोंदणीकृत", "प्रक्रियेत", "प्रलंबित"].includes(r.status)).length,
+          resolved: mapped.filter((r: any) => ["निवारण", "बंद"].includes(r.status)).length,
+          reopened: mapped.filter((r: any) => r.status === "पुनःउघडलेली").length,
+          overdue: mapped.filter((r: any) => !["निवारण", "बंद"].includes(r.status) && slaState(r.dueAt, r.receivedAt, false).overdue).length,
+        });
+
+        let filteredRows = mapped;
         if (search) {
-          mapped = mapped.filter((r: any) => 
+          filteredRows = filteredRows.filter((r: any) => 
             r.reference.toLowerCase().includes(search.toLowerCase()) || 
             r.subject.toLowerCase().includes(search.toLowerCase()) ||
             r.applicantName.toLowerCase().includes(search.toLowerCase())
           );
         }
 
-        mapped.sort((a: any, b: any) => {
+        filteredRows.sort((a: any, b: any) => {
             let valA = a[sortBy];
             let valB = b[sortBy];
             if (valA < valB) return sortDir === "asc" ? -1 : 1;
@@ -67,8 +80,8 @@ export default function ComplaintsList() {
             return 0;
         });
 
-        setRows(mapped);
-        setTotal(mapped.length);
+        setRows(filteredRows);
+        setTotal(filteredRows.length);
       }
       setLoading(false);
     }).catch(() => setLoading(false));
@@ -163,7 +176,7 @@ export default function ComplaintsList() {
           filters={[
             { key: "status", label: "स्थिती", translateOptions: false, options: COMPLAINT_STATUSES.map((s: string) => ({ value: s, label: s })) },
             { key: "priority", label: "प्राधान्य", translateOptions: false, options: PRIORITIES.map((s: string) => ({ value: s, label: s })) },
-            { key: "districtId", label: "जिल्हा", translateOptions: false, options: m.districts.map((d) => ({ value: d.id, label: d.nameMr })) },
+            { key: "districtId", label: "जिल्हा", translateOptions: false, options: districts.map((d) => ({ value: d.id, label: d.nameMr })) },
             {
               key: "overdue",
               label: "मुदत",

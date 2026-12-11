@@ -45,7 +45,11 @@ export default function LettersList() {
   const router = useRouter();
   const { language, t } = useTranslation();
 
-  const [m, setM] = useState<{ departments: any[], districts: any[] }>({ departments: [], districts: [] });
+  const [m, setM] = useState<{ departments: any[]; districts: any[]; primaryCategories?: any[] }>({
+    departments: [],
+    districts: [],
+    primaryCategories: [],
+  });
   const [kpi, setKpi] = useState({ total: 0, pending: 0, overdue: 0, received: 0, outgoing: 0 });
   const [data, setData] = useState<{ rows: any[]; total: number }>({ rows: [], total: 0 });
 
@@ -100,7 +104,7 @@ export default function LettersList() {
     if (scope === "outbox") typeParam = "OUTWARD";
 
     const active = Object.fromEntries(Object.entries(filters).filter(([, v]) => v && v !== "all"));
-    apiClient.get("/correspondence/letters", { params: { type: typeParam, search, page, pageSize: pageSize || 10, ...active } })
+    apiClient.get("/correspondence/letters", { params: { scope, type: typeParam, search, page, pageSize: pageSize || 15, sortBy, sortDir, ...active } })
       .then((res) => {
         if (res.data?.success) {
           const rawRows = res.data.data.rows || res.data.data;
@@ -117,20 +121,20 @@ export default function LettersList() {
               computer_number: compNo,
               reference: compNo,
               subject: l.subject || "—",
-              sender_details: l.sender_details || l.sender_name || "—",
-              sender_name: l.sender_name || (l.sender_details ? l.sender_details.split('\n')[0] : "—"),
+              sender_name: l.sender_name || "—",
               sender_mobile: l.sender_mobile && l.sender_mobile !== "—" ? l.sender_mobile : (language === "en" ? "Not Available" : "उपलब्ध नाही"),
               sender_email: l.sender_email && l.sender_email !== "—" ? l.sender_email : (language === "en" ? "Not Available" : "उपलब्ध नाही"),
               sender_address: l.sender_address || "",
-              sent_to: l.sent_to || l.sent_to_name || "—",
-              sent_to_name: l.sent_to_name || (l.sent_to ? l.sent_to.split(/\s*[-–—]\s*/)[0] : "—"),
-              sent_to_department: l.sent_to_department || (l.sent_to && l.sent_to.includes('-') ? l.sent_to.split(/\s*[-–—]\s*/).slice(1).join(' - ') : ""),
+              sent_to_name: l.sent_to_name || "—",
+              sent_to_department: l.sent_to_department || "",
               current_file_number: l.current_file_number || "—",
-              currently_with: l.currently_with || l.currently_with_name || "—",
-              currently_with_name: l.currently_with_name || (l.currently_with ? l.currently_with.split(/\s*[-–—]\s*/)[0] : "—"),
-              currently_with_department: l.currently_with_department || (l.currently_with && l.currently_with.includes('-') ? l.currently_with.split(/\s*[-–—]\s*/).slice(1).join(' - ') : ""),
+              currently_with_name: l.currently_with_name || "—",
+              currently_with_department: l.currently_with_department || "",
               action_taken_by_department: l.action_taken_by_department || "—",
-              category: l.category || (l.Category ? (l.Category.nameMr || l.Category.name) : "—"),
+              primary_category_id: l.primary_category_id || "",
+              primary_category: l.primary_category || "",
+              subcategory: l.subcategory || "",
+              matched_keywords: l.matched_keywords || "",
               remarks: l.remarks || "",
               status: displayStatus,
               status_color: statusColor,
@@ -189,8 +193,42 @@ export default function LettersList() {
     }
   };
 
+  const selectedPrimaryObj = useMemo(
+    () => (m.primaryCategories || []).find((pc: any) => pc.id === filters.primaryCategory),
+    [m.primaryCategories, filters.primaryCategory],
+  );
+
   const filterDefs = useMemo(
     () => [
+      {
+        key: "primaryCategory",
+        label: language === "en" ? "Primary Category" : "मुख्य वर्गवारी",
+        translateOptions: false,
+        options: [
+          { value: "all", label: language === "en" ? "All Categories" : "सर्व वर्गवारी" },
+          ...(m.primaryCategories || []).map((pc: any) => ({
+            value: pc.id,
+            label: `${pc.id} · ${pc.name}`,
+          })),
+          { value: "UNCLASSIFIED", label: language === "en" ? "Unclassified" : "अवर्गीकृत" },
+        ],
+      },
+      ...(selectedPrimaryObj?.subcategories?.length
+        ? [
+            {
+              key: "subcategory",
+              label: language === "en" ? "Subcategory" : "उपवर्गवारी",
+              translateOptions: false,
+              options: [
+                { value: "all", label: language === "en" ? "All Subcategories" : "सर्व उपवर्गवारी" },
+                ...selectedPrimaryObj.subcategories.map((sc: any) => ({
+                  value: sc.name,
+                  label: sc.name,
+                })),
+              ],
+            },
+          ]
+        : []),
       {
         key: "ageing",
         label: language === "en" ? "Ageing" : "वयोमान (Ageing)",
@@ -214,7 +252,7 @@ export default function LettersList() {
         ],
       },
     ],
-    [language],
+    [language, m.primaryCategories, selectedPrimaryObj],
   );
 
   const columns: Column<any>[] = [
@@ -254,21 +292,30 @@ export default function LettersList() {
       render: (r) => (
         <div className="min-w-0 space-y-1">
           <span data-no-translate className="line-clamp-2 text-xs font-medium leading-relaxed">{r.subject}</span>
-          {r.category && r.category !== "—" && (
-            <Badge data-no-translate variant="outline" className="text-[10px] py-0 px-1.5 font-normal text-muted-foreground border-primary/20">
-              {r.category}
-            </Badge>
+          {(r.primary_category || r.subcategory) && (
+            <div className="flex flex-wrap items-center gap-1">
+              {r.primary_category && (
+                <Badge data-no-translate variant="outline" className="text-[10px] py-0 px-1.5 font-normal text-primary border-primary/25">
+                  {r.primary_category_id ? `${r.primary_category_id} · ` : ""}{r.primary_category}
+                </Badge>
+              )}
+              {r.subcategory && (
+                <Badge data-no-translate variant="secondary" className="text-[10px] py-0 px-1.5 font-normal">
+                  {r.subcategory}
+                </Badge>
+              )}
+            </div>
           )}
         </div>
       ),
     },
     {
-      key: "sender_details",
+      key: "sender_name",
       header: t("letters.colSender"),
       className: "max-w-64",
       render: (r) => (
         <div className="min-w-0 text-xs">
-          <span data-no-translate className="line-clamp-2 font-medium">{r.sender_name || r.sender_details}</span>
+          <span data-no-translate className="line-clamp-2 font-medium">{r.sender_name}</span>
           {r.sender_address && (
             <span data-no-translate className="block text-[11px] text-muted-foreground truncate">
               {r.sender_address}
@@ -284,12 +331,12 @@ export default function LettersList() {
       ),
     },
     {
-      key: "currently_with",
+      key: "currently_with_name",
       header: t("letters.colCurrentlyWith"),
       className: "max-w-60",
       render: (r) => (
         <div className="min-w-0 text-xs">
-          <span data-no-translate className="line-clamp-2 font-medium">{r.currently_with_name || r.currently_with}</span>
+          <span data-no-translate className="line-clamp-2 font-medium">{r.currently_with_name}</span>
           {r.currently_with_department && (
             <span data-no-translate className="block text-[11px] text-muted-foreground truncate">
               {r.currently_with_department}
@@ -348,14 +395,19 @@ export default function LettersList() {
       [
         { key: "computer_number", label: "Computer No." },
         { key: "subject", label: language === "en" ? "Subject" : "विषय" },
-        { key: "sender_details", label: language === "en" ? "Sender Details" : "प्रेषक तपशील" },
+        { key: "sender_name", label: language === "en" ? "Sender Name" : "प्रेषक नाव" },
         { key: "sender_mobile", label: language === "en" ? "Mobile" : "मोबाईल" },
         { key: "sender_address", label: language === "en" ? "Address" : "पत्ता" },
-        { key: "sent_to", label: language === "en" ? "Sent To" : "पाठवले" },
+        { key: "sent_to_name", label: language === "en" ? "Sent To Name" : "पाठवले (नाव)" },
+        { key: "sent_to_department", label: language === "en" ? "Sent To Department" : "पाठवले (विभाग)" },
         { key: "current_file_number", label: language === "en" ? "File Number" : "फाइल क्रमांक" },
-        { key: "currently_with", label: language === "en" ? "Currently With" : "सध्या कोणाकडे" },
+        { key: "currently_with_name", label: language === "en" ? "Currently With Name" : "सध्या कोणाकडे (नाव)" },
+        { key: "currently_with_department", label: language === "en" ? "Currently With Department" : "सध्या कोणाकडे (विभाग)" },
         { key: "action_taken_by_department", label: language === "en" ? "Action Taken" : "कार्यालयीन कार्यवाही" },
-        { key: "category", label: language === "en" ? "Category" : "वर्गवारी" },
+        { key: "primary_category_id", label: "Primary Category ID" },
+        { key: "primary_category", label: language === "en" ? "Primary Category" : "मुख्य वर्गवारी" },
+        { key: "subcategory", label: language === "en" ? "Subcategory" : "उपवर्गवारी" },
+        { key: "matched_keywords", label: language === "en" ? "Matched Keywords" : "जुळलेले कीवर्ड" },
         { key: "status", label: language === "en" ? "Status" : "स्थिती" },
         { key: "status_color", label: language === "en" ? "Status Color" : "स्थिती रंग" },
         { key: "ageDays", label: language === "en" ? "Ageing Days" : "वयोमान (दिवस)" },
@@ -466,7 +518,11 @@ export default function LettersList() {
           filters={filterDefs}
           values={filters}
           onChange={(k, v) => {
-            setFilters((p) => ({ ...p, [k]: v }));
+            setFilters((p) => ({
+              ...p,
+              [k]: v,
+              ...(k === "primaryCategory" ? { subcategory: "all" } : {}),
+            }));
             setPage(1);
           }}
           onReset={() => {
@@ -572,7 +628,7 @@ export default function LettersList() {
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/60">
                   <div>
                     <span className="text-[11px] text-muted-foreground">{language === "en" ? "Sender Name:" : "प्रेषक नाव:"}</span>
-                    <p data-no-translate className="font-medium">{trackedLetter.sender_name || trackedLetter.sender_details || '—'}</p>
+                    <p data-no-translate className="font-medium">{trackedLetter.sender_name || '—'}</p>
                     <span className="text-[11px] text-muted-foreground mt-1 block">{language === "en" ? "Sender Address:" : "प्रेषक पत्ता:"}</span>
                     <p data-no-translate className="text-[11px] text-muted-foreground">{trackedLetter.sender_address || '—'}</p>
                     <p className="text-[11px] text-muted-foreground mt-1">
@@ -600,9 +656,9 @@ export default function LettersList() {
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/60">
                   <div>
                     <span className="text-[11px] text-muted-foreground">{language === "en" ? "Currently With Name:" : "सध्या कोणाकडे (नाव):"}</span>
-                    <p data-no-translate className="font-medium">{trackedLetter.currently_with_name || (trackedLetter.currently_with ? trackedLetter.currently_with.split(/[-–—]/)[0].trim() : '—')}</p>
+                    <p data-no-translate className="font-medium">{trackedLetter.currently_with_name || '—'}</p>
                     <span className="text-[11px] text-muted-foreground mt-1 block">{language === "en" ? "Currently With Department:" : "सध्या कोणाकडे (विभाग):"}</span>
-                    <p data-no-translate className="text-[11px] text-muted-foreground font-medium">{trackedLetter.currently_with_department || (trackedLetter.currently_with && trackedLetter.currently_with.includes('-') ? trackedLetter.currently_with.split(/[-–—]/).slice(1).join(' - ').trim() : '—')}</p>
+                    <p data-no-translate className="text-[11px] text-muted-foreground font-medium">{trackedLetter.currently_with_department || '—'}</p>
                     {trackedLetter.current_file_number && (
                       <p className="text-[11px] text-muted-foreground font-mono mt-1">
                         {language === "en" ? "File No.:" : "फाइल क्र:"}{" "}
@@ -615,15 +671,15 @@ export default function LettersList() {
                     <p data-no-translate className="font-medium">{trackedLetter.action_taken_by_department || '—'}</p>
                   </div>
                 </div>
-                {(trackedLetter.sent_to_name || trackedLetter.sent_to_department || trackedLetter.sent_to) && (
+                {(trackedLetter.sent_to_name || trackedLetter.sent_to_department) && (
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/60">
                     <div>
                       <span className="text-[11px] text-muted-foreground">{language === "en" ? "Sent To Name:" : "पाठवले (नाव):"}</span>
-                      <p data-no-translate className="font-medium">{trackedLetter.sent_to_name || (trackedLetter.sent_to ? trackedLetter.sent_to.split(/[-–—]/)[0].trim() : '—')}</p>
+                      <p data-no-translate className="font-medium">{trackedLetter.sent_to_name || '—'}</p>
                     </div>
                     <div>
                       <span className="text-[11px] text-muted-foreground">{language === "en" ? "Sent To Department:" : "पाठवले (विभाग):"}</span>
-                      <p data-no-translate className="font-medium">{trackedLetter.sent_to_department || (trackedLetter.sent_to && trackedLetter.sent_to.includes('-') ? trackedLetter.sent_to.split(/[-–—]/).slice(1).join(' - ').trim() : '—')}</p>
+                      <p data-no-translate className="font-medium">{trackedLetter.sent_to_department || '—'}</p>
                     </div>
                   </div>
                 )}
@@ -637,10 +693,24 @@ export default function LettersList() {
                     <p className="font-medium">{trackedLetter.last_updated_timestamp || trackedLetter.updatedAt ? fmtDateTime(trackedLetter.last_updated_timestamp || trackedLetter.updatedAt) : "—"}</p>
                   </div>
                 </div>
-                {trackedLetter.category && (
-                  <div className="pt-2 border-t border-border/60">
-                    <span className="text-[11px] text-muted-foreground">{language === "en" ? "Category:" : "वर्गवारी (Category):"}</span>
-                    <p data-no-translate className="font-medium">{trackedLetter.category}</p>
+                {(trackedLetter.primary_category || trackedLetter.subcategory) && (
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/60">
+                    <div>
+                      <span className="text-[11px] text-muted-foreground">{language === "en" ? "Primary Category:" : "मुख्य वर्गवारी:"}</span>
+                      <p data-no-translate className="font-medium">
+                        {trackedLetter.primary_category_id ? `${trackedLetter.primary_category_id} · ` : ""}
+                        {trackedLetter.primary_category || "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-muted-foreground">{language === "en" ? "Subcategory:" : "उपवर्गवारी:"}</span>
+                      <p data-no-translate className="font-medium">{trackedLetter.subcategory || "—"}</p>
+                      {trackedLetter.matched_keywords && (
+                        <span className="text-[10px] text-muted-foreground block mt-0.5">
+                          {language === "en" ? "Keywords:" : "कीवर्ड:"} {trackedLetter.matched_keywords}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
                 {trackedLetter.remarks && (

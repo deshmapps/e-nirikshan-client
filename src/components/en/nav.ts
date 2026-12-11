@@ -15,6 +15,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Layers,
+  MailCheck,
   Megaphone,
   MessageSquarePlus,
   MessageSquareWarning,
@@ -25,6 +26,7 @@ import {
   SquareStack,
   TriangleAlert,
   UploadCloud,
+  UserCheck,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -110,6 +112,8 @@ export const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { label: "वापरकर्ता व्यवस्थापन", to: "/admin/users", module: "admin", permission: "admin:configure", icon: Users },
       { label: "परवानगी व्यवस्थापन", to: "/admin/permissions", module: "admin", icon: KeyRound },
       { label: "डेटा अपलोड", to: "/admin/upload", module: "admin", permission: "admin:configure", icon: UploadCloud },
+      { label: "अधिकारी निर्देशिका", to: "/admin/officers", module: "admin", permission: "admin:configure", icon: UserCheck },
+      { label: "संदेश व टेम्प्लेट्स", to: "/admin/communications", module: "admin", permission: "admin:configure", icon: MailCheck },
     ],
   },
 ];

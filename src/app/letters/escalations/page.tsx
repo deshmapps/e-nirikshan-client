@@ -105,8 +105,10 @@ export default function Escalations() {
           className="h-7 gap-1 text-xs"
           onClick={(e) => {
             e.stopPropagation();
-            apiClient.post(`/correspondence/letters/${r.id}/remind`).catch(() => {});
-            toast.success(`${r.reference} — स्मरणपत्र पाठविले`);
+            apiClient
+              .post(`/correspondence/letters/${r.id}/remind`)
+              .then(() => toast.success(`${r.reference} — स्मरणपत्र पाठविले`))
+              .catch(() => toast.error("स्मरणपत्र पाठवण्यात त्रुटी"));
           }}
         >
           <BellRing className="size-3" /> स्मरण

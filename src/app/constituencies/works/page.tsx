@@ -1,9 +1,8 @@
 "use client";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { Download, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,31 +14,34 @@ import { DataTable, type Column } from "@/components/en/DataTable";
 import { FilterBar } from "@/components/en/FilterBar";
 import { KpiCard, PageHeader, StatusBadge } from "@/components/en/primitives";
 import { AttachmentUploader, type AttachmentItem } from "@/components/en/AttachmentUploader";
-import { downloadCsv, fmtNum, toCsv } from "@/lib/en/format";
-import {
-  MAN_CONSTITUENCY,
-  fmtINR,
-  MAN_TALUKAS,
-  MAN_VILLAGES,
-  WORK_STATUSES,
-  WORK_TYPES,
-  addWork,
-  deleteWork,
-  getWorks,
-  subscribeWorks,
-  type ManTaluka,
-  type ManWork,
-} from "@/lib/en/man";
+import { downloadCsv, fmtINR, fmtNum, toCsv } from "@/lib/en/format";
+import { WORK_STATUSES, WORK_TYPES } from "@/lib/en/constants";
 import { apiClient } from "@/lib/axios";
 
-
+export interface ConstituencyWorkRow {
+  id: string;
+  constituencyId: string;
+  constituencyName: string;
+  workOrderNo: string;
+  workOrderDetails: string;
+  workName: string;
+  taluka: string;
+  village: string;
+  officer: string;
+  sanctioned: number;
+  spent: number;
+  status: string;
+  type: string;
+  attachments: any[];
+}
 
 const emptyForm = {
+  constituencyId: "",
   workOrderNo: "",
   workOrderDetails: "",
   workName: "",
-  taluka: MAN_TALUKAS[0] as string,
-  village: MAN_VILLAGES[MAN_TALUKAS[0]][0]!,
+  taluka: "",
+  village: "",
   officer: "",
   sanctioned: "",
   spent: "",
@@ -48,31 +50,60 @@ const emptyForm = {
 };
 
 export default function WorksPage() {
-  const [works, setWorks] = useState<ManWork[]>([]);
+  const [works, setWorks] = useState<ConstituencyWorkRow[]>([]);
+  const [constituencies, setConstituencies] = useState<any[]>([]);
+  const [talukas, setTalukas] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchWorks = () => {
     setLoading(true);
-    apiClient.get("/constituencies/works/all").then(res => {
-      if (res.data?.success) {
-        const mapped = res.data.data.map((w: any) => ({
-          id: w.id,
-          workOrderNo: "—",
-          workOrderDetails: w.description || "—",
-          workName: w.title || "—",
-          taluka: "—",
-          village: "—",
-          officer: "—",
-          sanctioned: parseFloat(w.budget) || 0,
-          spent: 0,
-          status: w.status === 'COMPLETED' ? 'पूर्ण' : w.status === 'ONGOING' ? 'प्रगतीत' : w.status === 'HALTED' ? 'स्थगित' : 'प्रस्तावित',
-          type: "विकासकामे",
-          attachments: [],
-        }));
-        setWorks(mapped);
-      }
-      setLoading(false);
-    }).catch(() => setLoading(false));
+    Promise.all([
+      apiClient.get("/constituencies/works/all"),
+      apiClient.get("/constituencies"),
+      apiClient.get("/masters"),
+    ])
+      .then(([worksRes, constRes, mastersRes]) => {
+        if (worksRes.data?.success) {
+          const mapped: ConstituencyWorkRow[] = (worksRes.data.data || []).map((w: any) => ({
+            id: w.id,
+            constituencyId: w.constituency_id,
+            constituencyName: w.Constituency?.name || "—",
+            workOrderNo: w.work_order_no || "—",
+            workOrderDetails: w.description || "—",
+            workName: w.title || "—",
+            taluka: w.taluka || w.Constituency?.region || "—",
+            village: w.village || "—",
+            officer: w.officer || "—",
+            sanctioned: parseFloat(w.budget) || 0,
+            spent: parseFloat(w.spent) || 0,
+            status:
+              w.status === "COMPLETED"
+                ? "पूर्ण"
+                : w.status === "ONGOING"
+                  ? "प्रगतीत"
+                  : w.status === "HALTED"
+                    ? "स्थगित"
+                    : "प्रस्तावित",
+            type: w.work_type || "विकासकामे",
+            attachments: [],
+          }));
+          setWorks(mapped);
+        }
+        if (constRes.data?.success) {
+          const cList = constRes.data.data || [];
+          setConstituencies(cList);
+          setForm((prev) => ({
+            ...prev,
+            constituencyId: prev.constituencyId || cList[0]?.id || "",
+          }));
+        }
+        if (mastersRes.data?.success) {
+          const tList = mastersRes.data.data?.talukas || [];
+          setTalukas(tList);
+        }
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -89,11 +120,10 @@ export default function WorksPage() {
 
   const filtered = works.filter((w) => {
     const q = search.trim().toLowerCase();
-    if (q && !`${w.workOrderNo} ${w.workName} ${w.village} ${w.officer}`.toLowerCase().includes(q)) return false;
-    if (filters['taluka'] && filters['taluka'] !== "all" && w.taluka !== filters['taluka']) return false;
-    if (filters['village'] && filters['village'] !== "all" && w.village !== filters['village']) return false;
-    if (filters['status'] && filters['status'] !== "all" && w.status !== filters['status']) return false;
-    if (filters['type'] && filters['type'] !== "all" && w.type !== filters['type']) return false;
+    if (q && !`${w.workOrderNo} ${w.workName} ${w.village} ${w.officer} ${w.taluka}`.toLowerCase().includes(q)) return false;
+    if (filters["taluka"] && filters["taluka"] !== "all" && w.taluka !== filters["taluka"]) return false;
+    if (filters["status"] && filters["status"] !== "all" && w.status !== filters["status"]) return false;
+    if (filters["type"] && filters["type"] !== "all" && w.type !== filters["type"]) return false;
     return true;
   });
 
@@ -102,9 +132,13 @@ export default function WorksPage() {
   const spent = filtered.reduce((s, w) => s + w.spent, 0);
   const done = filtered.filter((w) => w.status === "पूर्ण").length;
 
-  const villageOptions = MAN_TALUKAS.flatMap((t) => MAN_VILLAGES[t]);
+  const talukaOptions = useMemo(() => {
+    const fromWorks = works.map((w) => w.taluka).filter((x) => x && x !== "—");
+    const fromDb = talukas.map((t) => t.nameMr).filter(Boolean);
+    return Array.from(new Set([...fromWorks, ...fromDb]));
+  }, [works, talukas]);
 
-  const columns: Column<ManWork>[] = [
+  const columns: Column<ConstituencyWorkRow>[] = [
     {
       key: "sr",
       header: "अ.क्र.",
@@ -117,11 +151,11 @@ export default function WorksPage() {
       render: (r) => (
         <div className="min-w-48">
           <span className="line-clamp-2 text-xs font-medium">{r.workName}</span>
-          <span className="text-[11px] text-muted-foreground">{r.type}</span>
+          <span className="text-[11px] text-muted-foreground">{r.type} · {r.constituencyName}</span>
         </div>
       ),
     },
-    { key: "taluka", header: "तालुका", render: (r) => <span className="text-xs">{r.taluka}</span> },
+    { key: "taluka", header: "तालुका / प्रांत", render: (r) => <span className="text-xs">{r.taluka}</span> },
     { key: "village", header: "गाव", render: (r) => <span className="text-xs">{r.village}</span> },
     {
       key: "workOrderNo",
@@ -134,9 +168,6 @@ export default function WorksPage() {
       render: (r) => (
         <div className="min-w-56 max-w-72">
           <span className="line-clamp-2 text-xs text-muted-foreground">{r.workOrderDetails}</span>
-          {r.attachments.length > 0 && (
-            <span className="text-[11px] text-primary">{fmtNum(r.attachments.length)} संलग्न दस्तऐवज</span>
-          )}
         </div>
       ),
     },
@@ -178,32 +209,51 @@ export default function WorksPage() {
   ];
 
   const submit = () => {
-    if (!form.workOrderNo.trim() || !form.workName.trim()) return;
-    
-    // Fallback ID if no constituencies exist; in a real app this would be selected.
-    const constituencyId = "00000000-0000-0000-0000-000000000000"; 
-    
+    if (!form.workName.trim()) {
+      toast.error("कामाचे नाव आवश्यक आहे.");
+      return;
+    }
+
+    const constituencyId = form.constituencyId || constituencies[0]?.id || "auto";
     const payload = {
       title: form.workName.trim(),
+      work_order_no: form.workOrderNo.trim() || null,
       description: form.workOrderDetails.trim(),
+      taluka: form.taluka.trim() || null,
+      village: form.village.trim() || null,
+      officer: form.officer.trim() || null,
+      work_type: form.type || "विकासकामे",
       budget: Number(form.sanctioned) || 0,
-      status: form.status === 'पूर्ण' ? 'COMPLETED' : form.status === 'प्रगतीत' ? 'ONGOING' : form.status === 'स्थगित' ? 'HALTED' : 'PLANNED',
+      spent: Number(form.spent) || 0,
+      status:
+        form.status === "पूर्ण"
+          ? "COMPLETED"
+          : form.status === "प्रगतीत"
+            ? "ONGOING"
+            : form.status === "स्थगित"
+              ? "HALTED"
+              : "PLANNED",
     };
 
-    apiClient.post(`/constituencies/${constituencyId}/works`, payload).then((res) => {
-      if (res.data?.success) {
-        setForm({ ...emptyForm });
-        setFiles([]);
-        setOpen(false);
-        setPage(1);
-        fetchWorks(); // Refresh the list
-      }
-    });
+    apiClient
+      .post(`/constituencies/${constituencyId}/works`, payload)
+      .then((res) => {
+        if (res.data?.success) {
+          toast.success("कामाची नोंद डेटाबेसमध्ये जतन झाली.");
+          setForm({ ...emptyForm, constituencyId: constituencies[0]?.id || "" });
+          setFiles([]);
+          setOpen(false);
+          setPage(1);
+          fetchWorks();
+        }
+      })
+      .catch(() => toast.error("काम जतन करताना त्रुटी आली."));
   };
 
   const handleDelete = (id: string) => {
     apiClient.delete(`/constituencies/works/${id}`).then((res) => {
       if (res.data?.success) {
+        toast.success("कामाची नोंद हटवली.");
         fetchWorks();
       }
     });
@@ -213,7 +263,7 @@ export default function WorksPage() {
     <>
       <PageHeader
         title="मतदारसंघातील कामाचा आढावा"
-        subtitle={`${MAN_CONSTITUENCY.nameMr} (जि. ${MAN_CONSTITUENCY.districtNameMr}) · ${fmtNum(works.length)} कामे`}
+        subtitle={`एकूण ${fmtNum(works.length)} कामे (PostgreSQL Live)`}
         breadcrumbs={[{ label: "मुख्यपृष्ठ", href: "/dashboard" }, { label: "मतदारसंघातील कामाचा आढावा" }]}
         actions={
           <div className="flex flex-wrap gap-2">
@@ -234,7 +284,7 @@ export default function WorksPage() {
                   { key: "status", label: "स्थिती" },
                   { key: "type", label: "प्रकार" },
                 ]);
-                downloadCsv(`man-works-${Date.now()}.csv`, csv);
+                downloadCsv(`constituency-works-${Date.now()}.csv`, csv);
               }}
             >
               <Download className="size-3.5" /> निर्यात
@@ -262,8 +312,7 @@ export default function WorksPage() {
           }}
           placeholder="कार्यादेश, कामाचे नाव, गाव अथवा अधिकारी शोधा…"
           filters={[
-            { key: "taluka", label: "तालुका", translateOptions: false, options: MAN_TALUKAS.map((t) => ({ value: t, label: t })) },
-            { key: "village", label: "गाव", translateOptions: false, options: villageOptions.map((v) => ({ value: v, label: v })) },
+            { key: "taluka", label: "तालुका", translateOptions: false, options: talukaOptions.map((t) => ({ value: t, label: t })) },
             { key: "type", label: "प्रकार", translateOptions: false, options: WORK_TYPES.map((t) => ({ value: t, label: t })) },
             { key: "status", label: "स्थिती", translateOptions: false, options: WORK_STATUSES.map((s) => ({ value: s, label: s })) },
           ]}
@@ -281,6 +330,7 @@ export default function WorksPage() {
         <DataTable
           columns={columns}
           rows={rows}
+          loading={loading}
           total={filtered.length}
           page={page}
           pageSize={pageSize}
@@ -299,12 +349,25 @@ export default function WorksPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[88vh] max-w-3xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="text-sm">नवीन कामाची नोंदणी — {MAN_CONSTITUENCY.nameMr}</DialogTitle>
+            <DialogTitle className="text-sm">नवीन कामाची नोंदणी</DialogTitle>
           </DialogHeader>
 
           <div className="grid gap-3 sm:grid-cols-2">
+            {constituencies.length > 0 && (
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs">मतदारसंघ</Label>
+                <Select value={form.constituencyId} onValueChange={(v) => setForm((f) => ({ ...f, constituencyId: v }))}>
+                  <SelectTrigger><SelectValue placeholder="मतदारसंघ निवडा" /></SelectTrigger>
+                  <SelectContent>
+                    {constituencies.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-1.5">
-              <Label className="text-xs">कार्यादेश क्रमांक *</Label>
+              <Label className="text-xs">कार्यादेश क्रमांक</Label>
               <Input
                 value={form.workOrderNo}
                 onChange={(e) => setForm((f) => ({ ...f, workOrderNo: e.target.value }))}
@@ -329,38 +392,27 @@ export default function WorksPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">तालुका</Label>
-              <Select
+              <Label className="text-xs">तालुका / प्रांत</Label>
+              <Input
                 value={form.taluka}
-                onValueChange={(v) =>
-                  setForm((f) => ({ ...f, taluka: v, village: MAN_VILLAGES[v as ManTaluka][0]! }))
-                }
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {MAN_TALUKAS.map((t) => (
-                    <SelectItem key={t} value={t}><span data-no-translate>{t}</span></SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(e) => setForm((f) => ({ ...f, taluka: e.target.value }))}
+                placeholder="तालुका"
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">गाव</Label>
-              <Select value={form.village} onValueChange={(v) => setForm((f) => ({ ...f, village: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {MAN_VILLAGES[form.taluka as ManTaluka].map((v) => (
-                    <SelectItem key={v} value={v}><span data-no-translate>{v}</span></SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Input
+                value={form.village}
+                onChange={(e) => setForm((f) => ({ ...f, village: e.target.value }))}
+                placeholder="गावाचे नाव"
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">अधिकारी</Label>
               <Input
                 value={form.officer}
                 onChange={(e) => setForm((f) => ({ ...f, officer: e.target.value }))}
-                placeholder="श्री. सु. रा. पाटील (गटविकास अधिकारी)"
+                placeholder="संबंधित अधिकारी"
               />
             </div>
             <div className="space-y-1.5">
@@ -421,10 +473,3 @@ export default function WorksPage() {
     </>
   );
 }
-
-
-
-
-
-
-

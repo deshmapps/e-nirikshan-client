@@ -12,8 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { AiBanner, ConfidenceChip, PageHeader, SectionCard } from "@/components/en/primitives";
 import { AttachmentUploader, type AttachmentItem } from "@/components/en/AttachmentUploader";
-import { detectDuplicates, ocrExtract, suggestClassification, suggestOfficer } from "@/lib/en/ai";
-import { dispatchModes, letterSources, PRIORITIES } from "@/lib/en/masters";
+import { suggestClassificationFromDb, rankOfficersForDepartment } from "@/lib/en/ai";
+import { DEFAULT_DISPATCH_MODES, DEFAULT_LETTER_SOURCES, PRIORITIES } from "@/lib/en/constants";
 import { apiClient } from "@/lib/axios";
 import type { Attachment } from "@/lib/en/types";
 import { useTranslation } from "@/i18n/i18n";
@@ -24,7 +24,7 @@ export default function NewLetter() {
   const isEn = language === "en";
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [m, setM] = useState<{ categories: any[], departments: any[], districts: any[], constituencies: any[] }>({
+  const [m, setM] = useState<{ categories: any[], departments: any[], districts: any[], constituencies: any[], letterSources?: string[], dispatchModes?: string[] }>({
     categories: [], departments: [], districts: [], constituencies: []
   });
   const [offs, setOffs] = useState<any[]>([]);
@@ -35,7 +35,7 @@ export default function NewLetter() {
     subject: "",
     senderName: "",
     senderOrg: "",
-    source: letterSources[0]!,
+    source: DEFAULT_LETTER_SOURCES[0]!,
     categoryId: "",
     priority: "सामान्य",
     departmentId: "",
@@ -45,10 +45,10 @@ export default function NewLetter() {
     receivedAt: new Date().toISOString().slice(0, 10),
     slaDays: "7",
     remarks: "",
-    dispatchMode: dispatchModes[0]!,
+    dispatchMode: DEFAULT_DISPATCH_MODES[0]!,
   });
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [ai, setAi] = useState<ReturnType<typeof suggestClassification> | null>(null);
+  const [ai, setAi] = useState<Awaited<ReturnType<typeof suggestClassificationFromDb>> | null>(null);
   const set = (k: string, v: string) => setForm((p) => ({ ...p, [k]: v }));
 
   useEffect(() => {
@@ -76,10 +76,33 @@ export default function NewLetter() {
     });
   }, []);
 
-  const duplicates = useMemo(
-    () => (form.subject.length > 12 ? detectDuplicates(form.subject) : []),
-    [form.subject],
-  );
+  const letterSourcesList = m.letterSources && m.letterSources.length > 0 ? m.letterSources : [...DEFAULT_LETTER_SOURCES];
+  const dispatchModesList = m.dispatchModes && m.dispatchModes.length > 0 ? m.dispatchModes : [...DEFAULT_DISPATCH_MODES];
+  const constituencies = m.constituencies;
+
+  async function runAi() {
+    if (form.subject.trim().length < 8) {
+      toast.error(t("letterNew.toastAiMinLength"));
+      return;
+    }
+    const s = await suggestClassificationFromDb(`${form.subject} ${form.remarks}`, form.subject, m);
+    setAi(s);
+    toast.success(t("letterNew.toastAiReady"));
+  }
+
+  function applyAi() {
+    if (!ai) return;
+    const off = rankOfficersForDepartment(offs, ai.department.value)[0];
+    setForm((p) => ({
+      ...p,
+      categoryId: ai.category.value || p.categoryId,
+      departmentId: ai.department.value || p.departmentId,
+      priority: ai.priority.value || p.priority,
+      slaDays: ai.priority.value === "अत्यंत तातडीचे" ? "3" : ai.priority.value === "तातडीचे" ? "7" : "15",
+      ownerOfficerId: off?.value ?? p.ownerOfficerId,
+    }));
+    toast.success(t("letterNew.toastAiApplied"));
+  }
 
   const uploaderItems: AttachmentItem[] = useMemo(
     () =>
@@ -92,32 +115,6 @@ export default function NewLetter() {
       })),
     [attachments]
   );
-
-  const constituencies = m.constituencies.filter((c) => c.districtId === form.districtId);
-
-  function runAi() {
-    if (form.subject.trim().length < 8) {
-      toast.error(t("letterNew.toastAiMinLength"));
-      return;
-    }
-    const s = suggestClassification(`${form.subject} ${form.remarks}`, form.subject);
-    setAi(s);
-    toast.success(t("letterNew.toastAiReady"));
-  }
-
-  function applyAi() {
-    if (!ai) return;
-    const off = suggestOfficer(ai.department.value, form.districtId, form.subject)[0];
-    setForm((p) => ({
-      ...p,
-      categoryId: ai.category.value || p.categoryId,
-      departmentId: ai.department.value || p.departmentId,
-      priority: ai.priority.value || p.priority,
-      slaDays: ai.priority.value === "अत्यंत तातडीचे" ? "3" : ai.priority.value === "तातडीचे" ? "7" : "15",
-      ownerOfficerId: off?.value ?? p.ownerOfficerId,
-    }));
-    toast.success(t("letterNew.toastAiApplied"));
-  }
 
   async function handleFilesSelected(fileList: FileList | File[]) {
     const files = Array.from(fileList);
@@ -159,30 +156,11 @@ export default function NewLetter() {
       }));
     }
 
-    const first = files[0];
-    if (first) {
-      const ocr = ocrExtract(first.name);
-      const field = (k: string) => ocr.fields.find((f) => f.key === k)?.value ?? "";
-      if (!form.senderName) set("senderName", field("senderName"));
-      if (!form.subject) set("subject", field("subject"));
-    }
-
     setAttachments((prev) => [...prev, ...newAttachments]);
     toast.success(t("letterNew.toastOcrMulti", { count: files.length }));
   }
 
   function handleUploaderChange(items: AttachmentItem[]) {
-    if (items.length > attachments.length) {
-      const newest = items[items.length - 1];
-      if (newest) {
-        const ocr = ocrExtract(newest.name);
-        const field = (k: string) => ocr.fields.find((f) => f.key === k)?.value ?? "";
-        if (!form.senderName) set("senderName", field("senderName"));
-        if (!form.subject) set("subject", field("subject"));
-      }
-      toast.success(t("letterNew.toastOcrSingle"));
-    }
-
     setAttachments(
       items.map((it) => ({
         id: it.id,
@@ -208,17 +186,15 @@ export default function NewLetter() {
     }
 
     const refNum = `ENK/LET/2026/${Math.floor(1000 + Math.random() * 9000)}`;
-    const senderDetails = form.senderOrg.trim() && form.senderOrg.trim() !== "—"
-      ? `${form.senderName.trim()} (${form.senderOrg.trim()})`
-      : form.senderName.trim();
+    const senderOrg = form.senderOrg.trim();
 
     const payload = {
       computer_number: refNum,
       reference_number: refNum,
       subject: form.subject.trim(),
-      sender_details: senderDetails,
       sender_name: form.senderName.trim(),
-      sender_department: form.senderOrg.trim() || "—",
+      sender_address: senderOrg && senderOrg !== "—" ? senderOrg : null,
+      sender_department: senderOrg || "—",
       received_date: new Date(form.receivedAt).toISOString(),
       type: form.direction === "आवक" ? "INWARD" : "OUTWARD",
       priority: form.priority === "अत्यंत तातडीचे" ? "IMMEDIATE" : form.priority === "तातडीचे" ? "URGENT" : "NORMAL",
@@ -288,7 +264,7 @@ export default function NewLetter() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {letterSources.map((s) => (
+                    {letterSourcesList.map((s) => (
                       <SelectItem key={s} value={s}>
                         <span>{translateUi(s)}</span>
                       </SelectItem>
@@ -335,7 +311,7 @@ export default function NewLetter() {
                       .filter((c) => c.type === "letter")
                       .map((c) => (
                         <SelectItem key={c.id} value={c.id}>
-                          <span>{isEn ? (c.nameEn || c.nameMr) : c.nameMr}</span>
+                          <span>{isEn ? (c.nameEn || c.name) : c.name}</span>
                         </SelectItem>
                       ))}
                   </SelectContent>
@@ -445,7 +421,7 @@ export default function NewLetter() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {dispatchModes.map((d) => (
+                      {dispatchModesList.map((d) => (
                         <SelectItem key={d} value={d}>
                           <span>{translateUi(d)}</span>
                         </SelectItem>

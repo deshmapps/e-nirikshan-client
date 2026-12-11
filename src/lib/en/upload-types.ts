@@ -27,13 +27,19 @@ export interface NormalizedRow {
   status: string;
   actionTakenByDepartment: string;
   categoryName: string;
-  nature?: string;
+  primaryCategoryId?: string;
+  primaryCategory?: string;
+  subcategory?: string;
+  subcategoryId?: string | null;
+  matchedKeywords?: string[];
+  classificationMethod?: string;
+  classificationConfidence?: number;
   receiptNo?: string;
   letterNoDate?: string;
   diarisedBy?: string;
   diaryDate?: string;
   sourcePayload: Record<string, string>;
-  raw: Record<string, string>;
+  raw?: Record<string, string>;
 }
 
 export interface RowError {
@@ -79,6 +85,8 @@ export interface ValidationResult {
     movements: number;
     warnings: number;
     unknownColumns: number;
+    classified?: number;
+    unclassified?: number;
   };
   repeatedFile: boolean;
 }

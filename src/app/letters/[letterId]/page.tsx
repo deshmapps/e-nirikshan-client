@@ -8,7 +8,10 @@ import {
   ArrowRightLeft,
   BellRing,
   CheckCircle2,
+  Mail,
+  MessageSquare,
   Paperclip,
+  Send,
   Sparkles,
   UserPlus,
 } from "lucide-react";
@@ -38,17 +41,14 @@ import {
 import { LetterJourneyStepper } from "@/components/en/LetterJourneyStepper";
 import { fmtDate, fmtDateTime, relTime, slaState } from "@/lib/en/format";
 import {
-  addLetterRemark,
   sendReminder,
 } from "@/lib/en/services";
 import { apiClient } from "@/lib/axios";
 import { draftReply, summarise } from "@/lib/en/ai";
 import { auditCtx, can } from "@/lib/en/auth";
-import { useDbVersion } from "@/lib/en/use-db";
 import { useTranslation } from "@/i18n/i18n";
 
 export default function LetterDetail() {
-  useDbVersion();
   const { language, t } = useTranslation();
   const params = useParams();
   const letterId = params.letterId as string;
@@ -61,6 +61,11 @@ export default function LetterDetail() {
   const [ai, setAi] = useState<{ summary: string; bullets: readonly string[] } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [pool, setPool] = useState<any[]>([]);
+  const [catRules, setCatRules] = useState<any[]>([]);
+  const [msgChannel, setMsgChannel] = useState<"SMS" | "EMAIL" | "TAPAL">("SMS");
+  const [msgRecipient, setMsgRecipient] = useState<"SENDER" | "OFFICER">("SENDER");
+  const [msgBody, setMsgBody] = useState("");
+  const [sendingMsg, setSendingMsg] = useState(false);
 
   const reload = useCallback(() => {
     if (letterId) {
@@ -70,6 +75,8 @@ export default function LetterDetail() {
           setData({
             letter: l,
             movements: l.Movements || [],
+            communicationLogs: l.CommunicationLogs || [],
+            dispatches: l.Dispatches || (l.Dispatch ? [l.Dispatch] : []),
             remarks: [],
             escalations: l.Escalations || [],
             audit: []
@@ -90,20 +97,27 @@ export default function LetterDetail() {
     apiClient.get("/officers").then(res => {
       if (res.data?.success) setPool(res.data.data);
     });
+    apiClient.get("/masters/category-rules").then(res => {
+      if (res.data?.success && res.data.data?.rules) setCatRules(res.data.data.rules);
+    }).catch(() => {});
   }, [reload]);
 
   if (!data) {
     return <div className="p-6 text-sm text-muted-foreground">{t("letterDetail.loading")}</div>;
   }
-  const { letter, movements, remarks, escalations, audit } = data;
-  const closed = ["निकाली", "बंद", "RESOLVED", "DISPATCHED", "CLOSED"].includes(letter.status);
+  const { letter, movements, communicationLogs = [], dispatches = [], remarks, escalations, audit } = data;
+  const closed = ["निकाली", "बंद", "RESOLVED", "DISPATCHED", "CLOSED", "Closed"].includes(letter.status);
   const sla = slaState(letter.due_date, letter.received_date || letter.createdAt, closed);
   const ctx = auditCtx();
 
-  function act(fn: () => void, message: string) {
-    fn();
-    reload();
-    toast.success(message);
+  async function act(fn: () => Promise<any> | void, message: string) {
+    try {
+      await fn();
+      reload();
+      toast.success(message);
+    } catch {
+      toast.error("Action failed");
+    }
   }
 
   const compNo = letter.computer_number || letter.reference_number || "—";
@@ -124,10 +138,63 @@ export default function LetterDetail() {
               variant="outline"
               size="sm"
               className="gap-1"
-              onClick={() => act(() => sendReminder(ctx, letter.id, compNo, "letters"), t("letterDetail.reminderSent"))}
+              onClick={() => void act(() => sendReminder(ctx, letter.id, compNo, "letters"), t("letterDetail.reminderSent"))}
             >
               <BellRing className="size-3.5" /> {t("letterDetail.reminder")}
             </Button>
+
+            <ActionDialog
+              trigger={
+                <Button variant="outline" size="sm" className="gap-1">
+                  <MessageSquare className="size-3.5" /> {language === "en" ? "Send SMS / Email" : "SMS / Email पाठवा"}
+                </Button>
+              }
+              title={language === "en" ? "Send Update Message" : "प्रेषक किंवा अधिकाऱ्याला अद्यतन संदेश पाठवा"}
+              description={`${compNo} — ${letter.sender_mobile || "No Mobile"}`}
+              onConfirm={() => {
+                setSendingMsg(true);
+                apiClient
+                  .post("/communications/send-custom", {
+                    letterId: letter.id,
+                    recipientType: msgRecipient,
+                    channel: msgChannel,
+                    message: msgBody,
+                  })
+                  .then((res) => {
+                    const st = res.data?.data?.status || "SENT";
+                    toast.success(`${msgChannel} ${st}`);
+                    setMsgBody("");
+                    reload();
+                  })
+                  .catch(() => toast.error("Failed to send message"))
+                  .finally(() => setSendingMsg(false));
+              }}
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <Select value={msgRecipient} onValueChange={(v: any) => setMsgRecipient(v)}>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="SENDER">{language === "en" ? "Sender (प्रेषक)" : "प्रेषक (Sender)"}</SelectItem>
+                    <SelectItem value="OFFICER">{language === "en" ? "Current Officer" : "सध्याचा अधिकारी"}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={msgChannel} onValueChange={(v: any) => setMsgChannel(v)}>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="SMS">SMS</SelectItem>
+                    <SelectItem value="EMAIL">Email</SelectItem>
+                    <SelectItem value="TAPAL">Tapal</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Textarea
+                value={msgBody}
+                onChange={(e) => setMsgBody(e.target.value)}
+                rows={3}
+                placeholder={language === "en" ? "Leave blank to use default status message..." : "रिकामे ठेवल्यास स्वयंचलित सद्यस्थिती संदेश जाईल..."}
+                className="text-xs"
+              />
+            </ActionDialog>
 
             <ActionDialog
               trigger={
@@ -246,17 +313,27 @@ export default function LetterDetail() {
               items={[
                 { label: "Computer No.", value: compNo },
                 { label: t("letters.colSubject"), value: letter.subject || "—" },
-                { label: language === "en" ? "Sender Name" : "प्रेषक नाव", value: letter.sender_name || (letter.sender_details ? letter.sender_details.split('\n')[0] : "—") },
+                { label: language === "en" ? "Sender Name" : "प्रेषक नाव", value: letter.sender_name || "—" },
                 { label: language === "en" ? "Sender Address" : "प्रेषक पत्ता", value: letter.sender_address || "—" },
                 { label: language === "en" ? "Sender Mobile Number" : "मोबाईल क्रमांक", value: letter.sender_mobile && letter.sender_mobile !== "—" ? letter.sender_mobile : (language === "en" ? "Not Available" : "उपलब्ध नाही") },
                 { label: language === "en" ? "Sender Email" : "ईमेल", value: letter.sender_email && letter.sender_email !== "—" ? letter.sender_email : (language === "en" ? "Not Available" : "उपलब्ध नाही") },
-                { label: language === "en" ? "Sent To Name" : "पाठवले (नाव)", value: letter.sent_to_name || (letter.sent_to ? letter.sent_to.split(/\s*[-–—]\s*/)[0] : "—") },
-                { label: language === "en" ? "Sent To Department" : "पाठवले (विभाग)", value: letter.sent_to_department || (letter.sent_to && letter.sent_to.includes('-') ? letter.sent_to.split(/\s*[-–—]\s*/).slice(1).join(' - ') : "—") },
-                { label: language === "en" ? "Currently With Name" : "सध्या कोणाकडे (नाव)", value: letter.currently_with_name || (letter.currently_with ? letter.currently_with.split(/\s*[-–—]\s*/)[0] : "—") },
-                { label: language === "en" ? "Currently With Department" : "सध्या कोणाकडे (विभाग)", value: letter.currently_with_department || (letter.currently_with && letter.currently_with.includes('-') ? letter.currently_with.split(/\s*[-–—]\s*/).slice(1).join(' - ') : "—") },
+                { label: language === "en" ? "Sent To Name" : "पाठवले (नाव)", value: letter.sent_to_name || "—" },
+                { label: language === "en" ? "Sent To Department" : "पाठवले (विभाग)", value: letter.sent_to_department || "—" },
+                { label: language === "en" ? "Currently With Name" : "सध्या कोणाकडे (नाव)", value: letter.currently_with_name || "—" },
+                { label: language === "en" ? "Currently With Department" : "सध्या कोणाकडे (विभाग)", value: letter.currently_with_department || "—" },
                 { label: t("letterDetail.currentFileNo"), value: letter.current_file_number || "—" },
                 { label: t("letters.colActionTaken"), value: letter.action_taken_by_department || "—" },
-                { label: language === "en" ? "Category" : "वर्गवारी", value: letter.category || (letter.Category ? (language === "en" ? letter.Category.name : (letter.Category.nameMr || letter.Category.name)) : "—") },
+                {
+                  label: language === "en" ? "Primary Category" : "मुख्य वर्गवारी",
+                  value: letter.primary_category
+                    ? `${letter.primary_category_id ? `${letter.primary_category_id} · ` : ""}${letter.primary_category}`
+                    : (letter.Category ? letter.Category.name : "—"),
+                },
+                { label: language === "en" ? "Subcategory" : "उपवर्गवारी", value: letter.subcategory || "—" },
+                {
+                  label: language === "en" ? "Matched Keywords" : "कीवर्ड (Classification)",
+                  value: letter.matched_keywords || "—",
+                },
                 { label: t("letters.colReceivedDate"), value: letter.received_date || letter.createdAt ? fmtDate(letter.received_date || letter.createdAt) : "—" },
                 { label: language === "en" ? "Ageing (Days)" : "एकूण वयोमान", value: `${letter.aging_days ?? letter.ageDays ?? 0} ${language === "en" ? "days" : "दिवस"}` },
                 { label: language === "en" ? "Last Upload Date" : "शेवटची अपलोड तारीख", value: letter.last_upload_date ? fmtDate(letter.last_upload_date) : "—" },
@@ -269,16 +346,49 @@ export default function LetterDetail() {
                 <p><b className="text-foreground">{t("letterDetail.remarks")}:</b> {letter.remarks}</p>
               </div>
             )}
+            {catRules.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/20 p-2.5 text-xs">
+                <span className="font-medium text-muted-foreground">
+                  {language === "en" ? "Reassign Category:" : "वर्गवारी दुरुस्त करा:"}
+                </span>
+                <Select
+                  value={letter.subcategory_id || ""}
+                  onValueChange={(val) => {
+                    apiClient
+                      .put(`/correspondence/letters/${letter.id}`, { subcategory_id: val })
+                      .then(() => {
+                        toast.success(language === "en" ? "Category updated" : "वर्गवारी अद्ययावत झाली");
+                        reload();
+                      })
+                      .catch(() => toast.error("Failed to update category"));
+                  }}
+                >
+                  <SelectTrigger className="h-7 w-72 text-xs">
+                    <SelectValue placeholder={language === "en" ? "Select Subcategory" : "उपवर्गवारी निवडा"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {catRules.map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.primary_category_id} · {r.subcategory}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </SectionCard>
 
           <SectionCard title={t("letterDetail.actionLogs")} contentClassName="p-0">
             <Tabs defaultValue="journey">
-              <TabsList className="m-3 h-8">
+              <TabsList className="m-3 flex-wrap h-auto gap-1">
                 <TabsTrigger value="journey" className="text-xs">
                   {language === "en" ? `Journey (${journeyData?.journey?.length || 0})` : `जीवनचक्र प्रवास (${journeyData?.journey?.length || 0})`}
                 </TabsTrigger>
                 <TabsTrigger value="movements" className="text-xs">
                   {`${t("letterDetail.movements")} (${movements.length})`}
+                </TabsTrigger>
+                <TabsTrigger value="comms" className="text-xs">
+                  {language === "en" ? `Messages & Tapal (${communicationLogs.length + dispatches.length})` : `संदेश व टपाल (${communicationLogs.length + dispatches.length})`}
                 </TabsTrigger>
                 <TabsTrigger value="remarks" className="text-xs">
                   {`${t("letterDetail.remarksTab")} (${remarks.length})`}
@@ -318,12 +428,57 @@ export default function LetterDetail() {
                       {mv.reason && <p className="mt-0.5 text-xs text-muted-foreground">{mv.reason}</p>}
                       {mv.uploadId && (
                         <p className="mt-0.5 text-[11px] text-muted-foreground">
-                          Upload ID: {mv.uploadId}
+                          Upload ID: {mv.uploadId}{mv.daysHeld !== null && mv.daysHeld !== undefined ? ` · Held ${mv.daysHeld} days` : ""}
                         </p>
                       )}
                     </li>
                   ))}
                 </ol>
+              </TabsContent>
+
+              <TabsContent value="comms" className="m-0 border-t border-border p-4 space-y-3">
+                {dispatches.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-semibold text-foreground">{language === "en" ? "Tapal / Dispatch Records" : "टपाल व रवानगी नोंदी"}</h4>
+                    <ul className="divide-y divide-border rounded-md border border-border">
+                      {dispatches.map((d: any) => (
+                        <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                          <div>
+                            <span className="font-mono font-semibold text-primary">{d.dispatch_number}</span>
+                            <span className="mx-1.5 text-muted-foreground">·</span>
+                            <span>{d.dispatch_mode || d.channel}</span>
+                            {d.tracking_number && <span className="ml-2 font-mono text-[11px] text-muted-foreground">({d.tracking_number})</span>}
+                          </div>
+                          <Badge variant="outline" className="text-[10px]">{d.delivery_status || "DISPATCHED"}</Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold text-foreground">{language === "en" ? "Outbound SMS / Email / Tapal Log" : "पाठवलेले SMS / Email / टपाल संदेश"}</h4>
+                  {communicationLogs.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">{language === "en" ? "No messages sent yet for this letter." : "या पत्रासाठी अद्याप कोणताही संदेश पाठवलेला नाही."}</p>
+                  ) : (
+                    <ul className="divide-y divide-border rounded-md border border-border">
+                      {communicationLogs.map((cl: any) => (
+                        <li key={cl.id} className="px-3 py-2 text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium flex items-center gap-1.5">
+                              {cl.channel === "SMS" && <MessageSquare className="size-3 text-emerald-600" />}
+                              {cl.channel === "EMAIL" && <Mail className="size-3 text-blue-600" />}
+                              {cl.channel === "TAPAL" && <Send className="size-3 text-amber-600" />}
+                              <span>{cl.recipient_type} ({cl.recipient_name}) → {cl.destination}</span>
+                            </span>
+                            <Badge variant={cl.status === "FAILED" ? "destructive" : "secondary"} className="text-[10px]">{cl.status}</Badge>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">{cl.message_body}</p>
+                          <p className="text-[10px] text-muted-foreground">{fmtDateTime(cl.sent_at || cl.createdAt)}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </TabsContent>
 
               <TabsContent value="remarks" className="m-0 border-t border-border">
@@ -339,7 +494,7 @@ export default function LetterDetail() {
                     size="sm"
                     onClick={() => {
                       if (!remark.trim()) { toast.error("शेरा रिकामा असू शकत नाही."); return; }
-                      act(() => addLetterRemark(ctx, letter.id, remark), t("letterDetail.remarkSaved"));
+                      act(() => apiClient.put(`/correspondence/letters/${letter.id}`, { remarks: remark.trim() }), t("letterDetail.remarkSaved"));
                       setRemark("");
                     }}
                   >
@@ -450,7 +605,7 @@ export default function LetterDetail() {
                 size="sm"
                 variant="outline"
                 className="h-7 gap-1 text-xs"
-                onClick={() => setDraft(draftReply({ ...letter, reference: compNo, senderName: letter.sender_details || letter.sender_name }))}
+                onClick={() => setDraft(draftReply({ ...letter, reference: compNo, senderName: letter.sender_name }))}
               >
                 <Sparkles className="size-3" /> {t("letterDetail.draftBtn")}
               </Button>

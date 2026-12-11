@@ -1,13 +1,8 @@
 /**
- * AI advisory layer.
- *
- * Governance rule (spec §6.4): AI output is ADVISORY ONLY. It never approves,
- * escalates, closes, or dispatches anything. Every suggestion surfaced here must
- * be explicitly accepted by a human, and acceptance is what gets audited.
+ * Advisory classification & drafting helpers backed by PostgreSQL APIs.
  */
 
-import { departments, categories, districts } from "./masters";
-import { deptName, districtName, officerName } from "./services";
+import { apiClient } from "@/lib/axios";
 import type { Letter, Priority } from "./types";
 
 export const AI_DISCLAIMER_MR =
@@ -20,96 +15,84 @@ export interface AiSuggestion<T = string> {
   rationale: string;
 }
 
-function conf(seed: string, base: number): number {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 1000;
-  return Math.min(0.97, Math.max(0.42, base + (h % 18) / 100));
-}
+/**
+ * Classifies subject + remarks using live category rules stored in PostgreSQL
+ * (`/api/v1/masters/category-rules/test`) without any hardcoded fallback tables.
+ */
+export async function suggestClassificationFromDb(
+  text: string,
+  _ref = "",
+  masters?: { categories?: any[]; departments?: any[] },
+) {
+  let matchedResult: any = null;
+  try {
+    const res = await apiClient.post("/masters/category-rules/test", {
+      subject: text,
+      remarks: "",
+    });
+    matchedResult = res.data?.data?.result || null;
+  } catch (err) {
+    console.error("Category rule test failed:", err);
+  }
 
-const KEYWORDS: { words: string[]; category: string; priority: Priority }[] = [
-  { words: ["पाणी", "नळ", "जलजीवन", "टंचाई"], category: "पाणी पुरवठा", priority: "तातडीचे" },
-  { words: ["रस्ता", "रस्ते", "पूल", "डांबरी"], category: "रस्ते व पूल", priority: "सामान्य" },
-  { words: ["निधी", "अनुदान", "देयक", "वेतन"], category: "निधी मागणी", priority: "तातडीचे" },
-  { words: ["घरकुल", "आवास", "योजना"], category: "विशेष विकास कामे", priority: "सामान्य" },
-  { words: ["तक्रार", "गैरव्यवहार", "भ्रष्टाचार", "चौकशी"], category: "भ्रष्टाचार तक्रार", priority: "अत्यंत तातडीचे" },
-  { words: ["नियुक्ती", "बदली", "आस्थापना", "सेवा"], category: "आस्थापना व सेवा", priority: "सामान्य" },
-  { words: ["ग्रामपंचायत", "पंचायत समिती", "जिल्हा परिषद"], category: "ग्रामपंचायत प्रशासन", priority: "सामान्य" },
-];
-
-export function suggestClassification(text: string, ref: string) {
-  const lower = (text || "").toLowerCase();
-  const hit = KEYWORDS.find((k) => k.words.some((w) => lower.includes(w.toLowerCase())));
-  const letterCategories = categories.filter((c) => c.type === "letter" || c.type === "complaint");
-  const matched =
-    letterCategories.find((c) => hit && c.nameMr.includes(hit.category.slice(0, 4))) ??
-    letterCategories[0] ?? { id: "cat-1", nameMr: "सर्वसाधारण" };
+  const primaryCatId = matchedResult?.primaryCategoryDbId || "";
+  const matchedSub = matchedResult?.subcategory || matchedResult?.primaryCategory || "";
+  const catFallback = masters?.categories?.[0];
 
   const category: AiSuggestion = {
-    value: matched.id,
-    label: matched.nameMr,
-    confidence: conf(ref + "cat", hit ? 0.78 : 0.52),
-    rationale: hit
-      ? `विषयात "${hit.words.find((w) => lower.includes(w.toLowerCase()))}" हा शब्द आढळल्याने ही वर्गवारी सुचविली आहे.`
-      : "विषयातील शब्दसंग्रह सर्वसाधारण असल्याने डीफॉल्ट वर्गवारी सुचविली आहे.",
+    value: primaryCatId || catFallback?.id || "",
+    label: matchedSub || catFallback?.name || "अवर्गीकृत",
+    confidence: Number(matchedResult?.confidence) || 0,
+    rationale: matchedResult?.matchedKeywords?.length
+      ? `डेटाबेस नियमानुसार "${matchedResult.matchedKeywords.join(", ")}" जुळले.`
+      : "डेटाबेसमध्ये थेट नियम जुळला नाही; योग्य वर्गवारी निवडा.",
   };
 
-  const priority: AiSuggestion<Priority> = {
-    value: hit?.priority ?? "सामान्य",
-    label: hit?.priority ?? "सामान्य",
-    confidence: conf(ref + "pri", hit ? 0.71 : 0.5),
-    rationale: hit
-      ? `${hit.category} प्रकारच्या प्रकरणांचा सरासरी निपटारा कालावधी लक्षात घेता ही निकड सुचविली आहे.`
-      : "निकड ठरविण्यासाठी पुरेसे संकेत आढळले नाहीत.",
-  };
-
-  const dept = departments[hit ? KEYWORDS.indexOf(hit) % departments.length : 0] ?? departments[0] ?? {
-    id: "dept-1",
-    nameMr: "ग्राम विकास विभाग",
-  };
+  const dept =
+    masters?.departments?.find((d) => d.id === matchedResult?.defaultDepartmentId) ||
+    masters?.departments?.[0] ||
+    { id: "", nameMr: "—" };
 
   const department: AiSuggestion = {
-    value: dept.id,
-    label: dept.nameMr,
-    confidence: conf(ref + "dep", 0.64),
-    rationale: "समान विषयाची मागील प्रकरणे याच विभागाकडे वर्ग करण्यात आली होती.",
+    value: dept.id || "",
+    label: dept.nameMr || "—",
+    confidence: matchedResult?.defaultDepartmentId ? 0.85 : 0.45,
+    rationale: matchedResult?.defaultDepartmentId
+      ? "नियमाशी जोडलेल्या डिफॉल्ट विभागावरून सुचवले आहे."
+      : "उपलब्ध विभागांमधून प्राथमिक निवड सुचवली आहे.",
+  };
+
+  const isUrgent = /तातडी|मुख्यमंत्री|चौकशी|तक्रार|निधी/.test(text || "");
+  const priority: AiSuggestion<Priority> = {
+    value: isUrgent ? "तातडीचे" : "सामान्य",
+    label: isUrgent ? "तातडीचे" : "सामान्य",
+    confidence: isUrgent ? 0.72 : 0.6,
+    rationale: isUrgent
+      ? "विषयातील शब्दसंग्रहानुसार प्राधान्य सुचविले आहे."
+      : "सामान्य प्रक्रियेनुसार प्राधान्य सुचविले आहे.",
   };
 
   return { category, priority, department, disclaimer: AI_DISCLAIMER_MR };
 }
 
-export function suggestOfficer(_departmentId: string | null, _districtId: string | null, ref: string) {
-  const sampleOfficers = [
-    { id: "off-1", nameMr: "श्री. आनंद पाटील", designationMr: "उप मुख्य कार्यकारी अधिकारी" },
-    { id: "off-2", nameMr: "श्रीमती स्नेहा कुलकर्णी", designationMr: "कनिष्ठ अभियंता" },
-    { id: "off-3", nameMr: "श्री. राहुल देशमुख", designationMr: "विस्तार अधिकारी" },
-  ];
-
-  return sampleOfficers.map((o, i) => ({
+export function rankOfficersForDepartment(
+  officersList: any[],
+  departmentId: string | null,
+): AiSuggestion[] {
+  if (!Array.isArray(officersList) || officersList.length === 0) return [];
+  const matching = departmentId
+    ? officersList.filter((o) => o.departmentId === departmentId)
+    : [];
+  const pool = matching.length > 0 ? matching : officersList.slice(0, 3);
+  return pool.slice(0, 3).map((o, idx) => ({
     value: o.id,
-    label: `${o.nameMr} — ${o.designationMr}`,
-    confidence: conf(ref + o.id, 0.72 - i * 0.09),
+    label: `${o.nameMr || o.name || "अधिकारी"} — ${o.designationMr || ""}`.trim(),
+    confidence: Math.max(0.55, 0.85 - idx * 0.1),
     rationale:
-      i === 0
-        ? "या अधिकाऱ्याकडे समान विषयाची प्रकरणे सर्वाधिक वेळेत निकाली निघाली आहेत."
-        : i === 1
-          ? "सध्याचा प्रलंबित भार तुलनेने कमी असल्याने पर्याय सुचविला आहे."
-          : "कार्यक्षेत्र व विभाग जुळत असल्याने पर्यायी नाव सुचविले आहे.",
+      idx === 0
+        ? "संबंधित विभागातील उपलब्ध अधिकारी."
+        : "पर्यायी उपलब्ध अधिकारी.",
   }));
-}
-
-export function ocrExtract(fileName: string) {
-  return {
-    fields: [
-      { key: "senderName", label: "प्रेषकाचे नाव", value: "मा. सरपंच / ग्रामसेवक", confidence: conf(fileName + "s", 0.82) },
-      { key: "senderOrg", label: "कार्यालय / संस्था", value: "ग्रामपंचायत कार्यालय", confidence: conf(fileName + "o", 0.74) },
-      { key: "subject", label: "विषय", value: "विकास कामांना निधी मंजुरीबाबत", confidence: conf(fileName + "j", 0.69) },
-      { key: "letterDate", label: "पत्र दिनांक", value: new Date().toISOString().slice(0, 10), confidence: conf(fileName + "d", 0.88) },
-      { key: "outwardNo", label: "प्रेषक जावक क्रमांक", value: "जा.क्र./२०२६/४५", confidence: conf(fileName + "r", 0.61) },
-    ],
-    pages: 2,
-    language: "मराठी (देवनागरी)",
-    disclaimer: AI_DISCLAIMER_MR,
-  };
 }
 
 export function summarise(text: string, kind: "letter" | "meeting" | "complaint" | "press" = "letter") {
@@ -143,28 +126,18 @@ export function summarise(text: string, kind: "letter" | "meeting" | "complaint"
     summary: head || "उपलब्ध मजकूर संक्षेपासाठी अपुरा आहे.",
     bullets: bulletsBase[kind],
     wordCount: clean ? clean.split(" ").length : 0,
-    confidence: conf(clean.slice(0, 40), 0.66),
+    confidence: clean ? 0.72 : 0.4,
     disclaimer: AI_DISCLAIMER_MR,
   };
 }
 
-export interface DuplicateMatch {
-  id: string;
-  reference: string;
-  subject: string;
-  similarity: number;
-  status?: string;
-  rationale?: string;
-}
-
-export function detectDuplicates(subject: string, _excludeId?: string): DuplicateMatch[] {
-  const tokens = (subject || "").toLowerCase().split(/\s+/).filter((t) => t.length > 3);
-  if (tokens.length === 0) return [];
-  return [];
-}
-
-export function draftReply(letter: Letter | any) {
-  const ref = letter?.reference || "—";
+export function draftReply(
+  letter: Letter | any,
+  resolvedDeptName = "संबंधित विभाग",
+  resolvedDistrictName = "संबंधित",
+  resolvedOfficerName = "संबंधित अधिकारी",
+) {
+  const ref = letter?.reference || letter?.computerNumber || "—";
   const date = letter?.receivedAt ? String(letter.receivedAt).slice(0, 10) : new Date().toISOString().slice(0, 10);
   const sender = letter?.senderName || "अर्जदार / प्रेषक";
   const org = letter?.senderOrg || "संबंधित कार्यालय";
@@ -177,9 +150,9 @@ export function draftReply(letter: Letter | any) {
     "",
     "महोदय / महोदया,",
     "",
-    `उपरोक्त संदर्भाधीन आपल्या पत्रान्वये "${subject}" या विषयासंदर्भात सादर करण्यात आलेल्या निवेदनाची शासनस्तरावर दखल घेण्यात आली आहे. सदर प्रकरणी ${deptName(letter?.departmentId)} यांच्यामार्फत ${districtName(letter?.districtId)} जिल्ह्यातील वस्तुस्थिती अहवाल मागविण्यात आला असून, अहवाल प्राप्त होताच नियमानुसार पुढील कार्यवाही करण्यात येईल.`,
+    `उपरोक्त संदर्भाधीन आपल्या पत्रान्वये "${subject}" या विषयासंदर्भात सादर करण्यात आलेल्या निवेदनाची शासनस्तरावर दखल घेण्यात आली आहे. सदर प्रकरणी ${resolvedDeptName} यांच्यामार्फत ${resolvedDistrictName} जिल्ह्यातील वस्तुस्थिती अहवाल मागविण्यात आला असून, अहवाल प्राप्त होताच नियमानुसार पुढील कार्यवाही करण्यात येईल.`,
     "",
-    `सदर प्रकरणाचा पाठपुरावा ${officerName(letter?.ownerOfficerId)} यांच्याकडे सोपविण्यात आला आहे.`,
+    `सदर प्रकरणाचा पाठपुरावा ${resolvedOfficerName} यांच्याकडे सोपविण्यात आला आहे.`,
     "",
     "आपला विश्वासू,",
     "(अवर सचिव)\nग्राम विकास व पंचायत राज विभाग\nमहाराष्ट्र शासन",
@@ -196,11 +169,4 @@ export function draftPressNote(title: string, points: string[]) {
     "",
     "या निर्णयामुळे ग्रामीण भागातील नागरिकांना थेट लाभ मिळणार असून, अंमलबजावणीचा नियमित आढावा घेण्यात येईल.",
   ].join("\n");
-}
-
-export function anomalyInsights() {
-  return {
-    insights: [],
-    disclaimer: AI_DISCLAIMER_MR,
-  };
 }

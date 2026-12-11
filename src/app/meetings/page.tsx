@@ -9,16 +9,14 @@ import { DataTable, type Column } from "@/components/en/DataTable";
 import { FilterBar } from "@/components/en/FilterBar";
 import { KpiCard, PageHeader, StatusBadge } from "@/components/en/primitives";
 import { downloadCsv, fmtDate, fmtNum, toCsv } from "@/lib/en/format";
-import { MEETING_STATUSES } from "@/lib/en/masters";
-import { meetingKpis, listMeetings, logExport, decorateMeeting, type MeetingRow } from "@/lib/en/services";
+import { MEETING_STATUSES } from "@/lib/en/constants";
+import { logExport, type MeetingRow } from "@/lib/en/services";
 import { auditCtx } from "@/lib/en/auth";
-import { useDbVersion } from "@/lib/en/use-db";
 import { useTranslation } from "@/i18n/i18n";
 
 import { apiClient } from "@/lib/axios";
 
 export default function MeetingsList() {
-  useDbVersion();
   const router = useRouter();
   const { language } = useTranslation();
   const [kpi, setKpi] = useState({ total: 0, scheduled: 0, completed: 0, postponed: 0, cancelled: 0, pendingRequests: 0, agendaReady: 0, momCompliance: 0 });
@@ -49,7 +47,7 @@ export default function MeetingsList() {
     apiClient.get('/meetings', { params }).then(res => {
       const json = res.data;
       if (json.success) {
-        setRows((json.rows || []).map(decorateMeeting));
+        setRows(json.rows || []);
         setTotal(json.total || 0);
       }
     }).catch(console.error).finally(() => setLoading(false));

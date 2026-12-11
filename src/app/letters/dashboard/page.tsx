@@ -21,7 +21,6 @@ import { Label } from "@/components/ui/label";
 import { KpiCard, PageHeader, SectionCard } from "@/components/en/primitives";
 import { fmtNum } from "@/lib/en/format";
 import { apiClient } from "@/lib/axios";
-import { useDbVersion } from "@/lib/en/use-db";
 import { useTranslation } from "@/i18n/i18n";
 
 const COLORS = [
@@ -36,15 +35,15 @@ const COLORS = [
 ];
 
 export default function LettersDashboard() {
-  useDbVersion();
   const { language } = useTranslation();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [applied, setApplied] = useState(0);
 
   const [data, setData] = useState({
-    kpi: { total: 0, received: 0, outgoing: 0, active: 0, pending: 0, escalated: 0, closed: 0, drafts: 0, overdue: 0, avgResolutionDays: 0 },
+    kpi: { total: 0, received: 0, outgoing: 0, active: 0, pending: 0, escalated: 0, closed: 0, drafts: 0, overdue: 0, avgResolutionDays: 0, classified: 0, unclassified: 0 },
     categories: [] as any[],
+    subcategories: [] as any[],
     depts: [] as any[],
     ageing: [] as any[]
   });
@@ -52,7 +51,10 @@ export default function LettersDashboard() {
 
   useEffect(() => {
     setLoading(true);
-    apiClient.get("/correspondence/dashboard")
+    const params: Record<string, string> = {};
+    if (from) params.from = from;
+    if (to) params.to = to;
+    apiClient.get("/correspondence/dashboard", { params })
       .then(res => {
         if (res.data?.success && res.data?.data) {
           setData(res.data.data);
@@ -65,7 +67,7 @@ export default function LettersDashboard() {
       });
   }, [applied]);
 
-  const { kpi, categories, depts, ageing } = data;
+  const { kpi, categories, subcategories = [], depts, ageing } = data;
   const catTotal = categories.reduce((s, c) => s + c.value, 0) || 1;
   const ageTotal = ageing.reduce((s, a) => s + a.value, 0) || 1;
 
@@ -148,7 +150,12 @@ export default function LettersDashboard() {
 
         <div className="grid gap-3 xl:grid-cols-3">
           <SectionCard
-            title={language === "en" ? "Letter Categories" : "पत्रांचे वर्गीकरण (श्रेणी अनुसार)"}
+            title={language === "en" ? "Letter Categories (Primary)" : "पत्रांचे वर्गीकरण (मुख्य श्रेणी अनुसार)"}
+            description={
+              language === "en"
+                ? `${fmtNum(kpi.classified ?? 0)} classified · ${fmtNum(kpi.unclassified ?? 0)} unclassified`
+                : `${fmtNum(kpi.classified ?? 0)} वर्गीकृत · ${fmtNum(kpi.unclassified ?? 0)} अवर्गीकृत`
+            }
             actions={
               <Link href="/letters" className="flex items-center gap-1 text-xs text-primary hover:underline">
                 {language === "en" ? "View all" : "सविस्तर पहा"} <ArrowRight className="size-3" />
@@ -242,6 +249,29 @@ export default function LettersDashboard() {
             </div>
           </SectionCard>
         </div>
+
+        {subcategories.length > 0 && (
+          <SectionCard
+            title={language === "en" ? "Top Subcategories" : "प्रमुख उपवर्गवारी (Subcategories)"}
+            description={language === "en" ? "Keyword-matched subcategories across letters" : "कीवर्डनुसार सर्वाधिक पत्रे असणाऱ्या उपवर्गवारी"}
+          >
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {subcategories.slice(0, 12).map((sc: any) => (
+                <Link
+                  key={`${sc.primaryCategoryId}-${sc.name}`}
+                  href={`/letters?primaryCategory=${encodeURIComponent(sc.primaryCategoryId || "all")}`}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs hover:border-primary/40"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium" data-no-translate>{sc.name}</p>
+                    <p className="truncate text-[10px] text-muted-foreground" data-no-translate>{sc.primaryCategoryId} · {sc.primaryCategory}</p>
+                  </div>
+                  <span className="shrink-0 font-mono font-semibold tabular-nums text-primary">{fmtNum(sc.value)}</span>
+                </Link>
+              ))}
+            </div>
+          </SectionCard>
+        )}
       </div>
     </>
   );

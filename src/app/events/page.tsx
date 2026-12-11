@@ -9,7 +9,7 @@ import { DataTable, type Column } from "@/components/en/DataTable";
 import { FilterBar } from "@/components/en/FilterBar";
 import { KpiCard, PageHeader, StatusBadge } from "@/components/en/primitives";
 import { downloadCsv, fmtDate, fmtNum, toCsv } from "@/lib/en/format";
-import { EVENT_STATUSES } from "@/lib/en/masters";
+import { EVENT_STATUSES } from "@/lib/en/constants";
 import { apiClient } from "@/lib/axios";
 
 export type EventRow = any;

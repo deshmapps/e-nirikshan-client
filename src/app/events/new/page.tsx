@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageHeader, SectionCard } from "@/components/en/primitives";
 import { AttachmentUploader, type AttachmentItem } from "@/components/en/AttachmentUploader";
-import { PRIORITIES, EVENT_STATUSES, eventCategories } from "@/lib/en/masters";
+import { EVENT_STATUSES } from "@/lib/en/constants";
 import { apiClient } from "@/lib/axios";
 import { useTranslation } from "@/i18n/i18n";
 
@@ -21,12 +21,13 @@ export default function NewEvent() {
   const en = language === "en";
 
   const [districts, setDistricts] = useState<{ id: string; nameMr: string; nameEn?: string }[]>([]);
+  const [eventCategories, setEventCategories] = useState<{ id: string; name: string; nameEn?: string }[]>([]);
   const [files, setFiles] = useState<AttachmentItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   const [form, setForm] = useState({
     title: "",
-    type: eventCategories[0]?.nameMr ?? "शासकीय उद्घाटन",
+    type: "",
     organiser: "",
     districtId: "",
     venue: "",
@@ -44,8 +45,14 @@ export default function NewEvent() {
     apiClient.get('/masters').then((res) => {
       if (res.data?.success) {
         const d = res.data.data?.districts || [];
+        const cats = (res.data.data?.categories || []).filter((c: any) => c.type === "event");
         setDistricts(d);
-        if (d.length > 0) set("districtId", d[0].id);
+        setEventCategories(cats);
+        setForm((prev) => ({
+          ...prev,
+          districtId: prev.districtId || d[0]?.id || "",
+          type: prev.type || cats[0]?.name || "",
+        }));
       }
     }).catch(console.error);
   }, []);
@@ -118,7 +125,7 @@ export default function NewEvent() {
                 <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {eventCategories.map((c) => (
-                    <SelectItem key={c.id} value={c.nameMr}>{en ? (c.nameEn || c.nameMr) : c.nameMr}</SelectItem>
+                    <SelectItem key={c.id} value={c.name}>{en ? (c.nameEn || c.name) : c.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

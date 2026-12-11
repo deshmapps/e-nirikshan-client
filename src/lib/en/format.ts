@@ -136,6 +136,14 @@ export function toCsv(rows: Record<string, unknown>[], headers: { key: string; l
   return `\uFEFF${head}\n${body}`;
 }
 
+export function fmtINR(n: number) {
+  const f = (v: number, d = 2) =>
+    new Intl.NumberFormat("mr-IN", { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
+  if (n >= 10000000) return `₹ ${f(n / 10000000)} कोटी`;
+  if (n >= 100000) return `₹ ${f(n / 100000)} लाख`;
+  return `₹ ${new Intl.NumberFormat("mr-IN").format(n)}`;
+}
+
 export function downloadCsv(filename: string, csv: string) {
   if (typeof document === "undefined") return;
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });

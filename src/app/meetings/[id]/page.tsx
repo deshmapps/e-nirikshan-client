@@ -17,7 +17,6 @@ import {
   StatusBadge,
 } from "@/components/en/primitives";
 import { fmtDate, fmtDateTime } from "@/lib/en/format";
-import { useDbVersion } from "@/lib/en/use-db";
 import { apiClient } from "@/lib/axios";
 import { useTranslation } from "@/i18n/i18n";
 import { useRouter } from "next/navigation";
@@ -26,7 +25,6 @@ export default function MeetingDetail({ params }: { params: Promise<{ id: string
   const resolvedParams = use(params);
   const meetingId = resolvedParams.id;
   
-  const version = useDbVersion();
   const { language } = useTranslation();
   const router = useRouter();
   
@@ -51,7 +49,7 @@ export default function MeetingDetail({ params }: { params: Promise<{ id: string
 
   useEffect(() => {
     fetchMeeting();
-  }, [meetingId, version]);
+  }, [meetingId]);
 
   const handleUpdateStatus = (status: string, additionalReason?: string) => {
     apiClient.put(`/meetings/${meetingId}/status`, { status, reason: additionalReason }).then((res) => {
